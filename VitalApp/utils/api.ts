@@ -125,10 +125,17 @@ export async function sesionTerminada() {
     redirigiendo = true;
     try {
         await borrarSesion();
-        try { await sesion.setItem('avisoSesion', 'Tu sesión terminó. Inicia sesión de nuevo para continuar.'); } catch (e) {}
-        router.replace('/login');
+        // Si ya estamos en la pantalla de login no se redirige de nuevo: eso
+        // desmontaría el componente y borraría lo que el usuario esté escribiendo.
+        // (En Android/iOS no existe window.location, así que ahí siempre se redirige.)
+        const ruta = typeof window !== 'undefined' && window.location ? window.location.pathname : null;
+        const yaEnLogin = ruta === '/login' || ruta === '/';
+        if (!yaEnLogin) {
+            try { await sesion.setItem('avisoSesion', 'Tu sesión terminó. Inicia sesión de nuevo para continuar.'); } catch (e) {}
+            router.replace('/login');
+        }
     } finally {
-        setTimeout(() => { redirigiendo = false; }, 1500);
+        setTimeout(() => { redirigiendo = false; }, 5000);
     }
 }
 

@@ -235,7 +235,12 @@ const ModalForm = ({ visible, titulo, onClose, onGuardar, cargando, children }: 
                     <View style={s.modalHeader}>
                         <Text style={s.modalTitulo} accessibilityRole="header">{titulo}</Text>
                     </View>
-                    <ScrollView style={s.modalScroll} showsVerticalScrollIndicator={false}>
+                    <ScrollView
+                        style={s.modalScroll}
+                        showsVerticalScrollIndicator
+                        keyboardShouldPersistTaps="handled"
+                        bounces
+                    >
                         {children}
                     </ScrollView>
                     <View style={s.modalAcciones}>
@@ -525,6 +530,27 @@ export default function AdminScreen() {
                 </TouchableOpacity>
             </View>
 
+            {/* ── Resumen del catálogo (cifras de ejercicios, rutinas y usuarios) ── */}
+            <View style={[s.zonaSuperior, s.resumen]}>
+                {([
+                    { icono: 'barbell-outline', cifra: videos.length, titulo: 'Ejercicios', detalle: `${videos.length - porRevisar} listos` },
+                    { icono: 'list-outline', cifra: rutinas.length, titulo: 'Rutinas', detalle: `${rutinas.filter(r => r.activo).length} activas` },
+                    { icono: 'people-outline', cifra: usuarios.length, titulo: 'Usuarios', detalle: `${usuarios.filter(u => u.cuenta_activa).length} activos` },
+                ] as { icono: any; cifra: number; titulo: string; detalle: string }[]).map(k => (
+                    <View
+                        key={k.titulo}
+                        style={s.resumenTarjeta}
+                        accessible
+                        accessibilityLabel={`${k.cifra} ${k.titulo}, ${k.detalle}`}
+                    >
+                        <Ionicons name={k.icono} size={icono.normal} color={p.acentoTexto} />
+                        <Text style={s.resumenCifra}>{k.cifra}</Text>
+                        <Text style={s.resumenTitulo}>{k.titulo}</Text>
+                        <Text style={s.metaTxt}>{k.detalle}</Text>
+                    </View>
+                ))}
+            </View>
+
             {/* ── Tabs de sección ── */}
             <View style={s.tabs}>
                 {([
@@ -585,10 +611,20 @@ export default function AdminScreen() {
 
             {/* ── Lista principal ── */}
             {cargando && !refreshing
-                ? <ActivityIndicator size="large" color={p.acentoTexto} style={{ marginTop: 40 }} />
+                ? (
+                    <View style={s.cargandoZona} accessible accessibilityLabel="Cargando información">
+                        <ActivityIndicator size="large" color={p.acentoTexto} />
+                        <Text style={s.metaTxt}>Cargando información...</Text>
+                    </View>
+                )
                 : (
                     <ScrollView
-                        contentContainerStyle={s.lista}
+                        style={{ flex: 1, width: '100%' }}
+                        contentContainerStyle={[s.lista, { flexGrow: 1 }]}
+                        showsVerticalScrollIndicator
+                        bounces
+                        overScrollMode="always"
+                        keyboardShouldPersistTaps="handled"
                         refreshControl={
                             <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); cargar(); }} colors={[p.acento]} tintColor={p.acento} />
                         }
@@ -1074,6 +1110,12 @@ const crearEstilos = (p: Paleta, t: typeof tipografia) => StyleSheet.create({
     // Lista en cuadrícula: 1 columna en teléfono y 2 en computadora (cada tarjeta mide al menos 560 px)
     lista: { width: '100%', maxWidth: ANCHO_MAXIMO_CONTENIDO, alignSelf: 'center', paddingHorizontal: espacio.s, paddingBottom: espacio.xl, gap: espacio.m, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch' },
     zonaSuperior: { width: '100%', maxWidth: ANCHO_MAXIMO_CONTENIDO, alignSelf: 'center', paddingHorizontal: espacio.s },
+    // Resumen: tres cifras lado a lado (se acomodan en varias filas si no caben)
+    resumen: { flexDirection: 'row', flexWrap: 'wrap', gap: tactil.separacion, marginBottom: espacio.s },
+    resumenTarjeta: { flexGrow: 1, flexBasis: 150, backgroundColor: p.fondoSecundario, borderRadius: radioTarjeta, padding: espacio.s, borderWidth: p.esOscuro ? 1 : 0, borderColor: p.borde, gap: 2, ...(sombra(p.esOscuro) as object) },
+    resumenCifra: { ...t.cifra, color: p.texto },
+    resumenTitulo: { ...t.cuerpoFuerte, color: p.texto },
+    cargandoZona: { alignItems: 'center', gap: espacio.s, marginTop: espacio.xl },
 
     // Tarjeta
     tarjeta: { backgroundColor: p.fondoSecundario, borderRadius: radioTarjeta, padding: espacio.m, borderWidth: p.esOscuro ? 1 : 0, borderColor: p.borde, gap: espacio.xs, flexGrow: 1, flexShrink: 1, flexBasis: 560, minWidth: 0, ...(sombra(p.esOscuro) as object) },

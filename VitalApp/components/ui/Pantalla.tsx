@@ -47,6 +47,10 @@ export default function Pantalla({ children, barraInferior, pie, ancho = 'normal
         centradoVertical && styles.centrado,
       ]}
       refreshControl={refreshControl}
+      // Scroll fluido en teléfono y computadora: barra visible, rebote en iOS y efecto de borde en Android
+      showsVerticalScrollIndicator
+      bounces
+      overScrollMode="always"
       keyboardShouldPersistTaps="handled"
     >
       {columna}

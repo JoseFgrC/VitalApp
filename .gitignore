@@ -40,3 +40,5 @@ yarn-error.log*
 # Capturas y material de referencia
 docs/ui/
 VitalApp_Guia_tarjetas.pdf
+VitalBackend/debug_login.js
+VitalBackend/fix_admin.js
