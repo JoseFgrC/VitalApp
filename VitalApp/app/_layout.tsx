@@ -1,24 +1,23 @@
 import { Stack, usePathname } from 'expo-router';
-import { useWindowDimensions, Platform, View } from 'react-native';
+import { Platform, View } from 'react-native';
 import { useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { sesion } from '../utils/sesion';
 import { ThemeProvider, DefaultTheme, DarkTheme } from '@react-navigation/native';
 import { sesionTerminada } from '../utils/api';
 import { leerTamanoLetra, aplicarTamanoLetra } from '../utils/tamanoLetra';
+import { paletaClara, paletaOscura } from '../constants/theme';
 
 // Pantallas que se pueden ver sin haber iniciado sesión
 const RUTAS_PUBLICAS = ['/', '/login'];
 
-// Mismos fondos que hooks/useTheme.ts (claro / oscuro)
-const FONDO_CLARO = '#F8FAFC';
-const FONDO_OSCURO = '#0F172A';
+// Fondos del sistema de diseño (constants/theme.ts), claro / oscuro
+const FONDO_CLARO = paletaClara.fondo;
+const FONDO_OSCURO = paletaOscura.fondo;
 
 export default function RootLayout() {
-  const { width } = useWindowDimensions();
-  const isDesktop = width >= 768;
   const pathname = usePathname();
-  // En pantallas anchas el contenido se centra (máx. 1200 px); los costados toman
+  // Fondo de la ventana según el tema; el contenido se acomoda en components/ui/Pantalla. Los costados toman
   // el color del tema para que no queden franjas blancas en modo oscuro
   const [fondo, setFondo] = useState(FONDO_CLARO);
 
@@ -73,11 +72,8 @@ export default function RootLayout() {
     <Stack 
       screenOptions={{ 
         headerShown: false,
-        contentStyle: {
-          maxWidth: isDesktop ? 1200 : '100%',
-          alignSelf: 'center',
-          width: '100%',
-        }
+        // Cada pantalla ocupa toda la ventana; el ancho del contenido lo decide components/ui/Pantalla
+        contentStyle: { width: '100%' }
       }}
     >
       <Stack.Screen name="index" />

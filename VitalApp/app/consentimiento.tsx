@@ -1,15 +1,23 @@
 import React, { useState } from 'react';
-import {
-    View, Text, StyleSheet, ScrollView, TouchableOpacity, SafeAreaView,
-    StatusBar, ActivityIndicator, Platform
-} from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { borrarSesion } from '../utils/sesion';
 import { useTheme } from '../hooks/useTheme';
 import { API_URL } from '../constants/config';
+import { espacio, icono } from '../constants/theme';
 import { fetchSeguro } from '../utils/api';
 import { avisar } from '../utils/dialogos';
+import Pantalla from '../components/ui/Pantalla';
+import Encabezado from '../components/ui/Encabezado';
+import Tarjeta from '../components/ui/Tarjeta';
+import Texto from '../components/ui/Texto';
+import Boton from '../components/ui/Boton';
+import Casilla from '../components/ui/Casilla';
+import IconoCuadro from '../components/ui/IconoCuadro';
+
+// Ícono de cada sección del aviso (decorativo, siempre junto a su título)
+const ICONOS_AVISO = ['people', 'document-text', 'sparkles', 'hand-left'] as const;
 
 // Aviso de privacidad simplificado (LFPDPPP 2025). Versión 1.0 — debe coincidir con VERSION_AVISO del backend.
 const SECCIONES_AVISO = [
@@ -33,7 +41,7 @@ const SECCIONES_AVISO = [
 
 export default function ConsentimientoScreen() {
     const router = useRouter();
-    const { colors } = useTheme();
+    const { paleta: p } = useTheme();
     const [aceptaDatos, setAceptaDatos] = useState(false);
     const [entiendeAviso, setEntiendeAviso] = useState(false);
     const [guardando, setGuardando] = useState(false);
@@ -52,10 +60,10 @@ export default function ConsentimientoScreen() {
             if (data.success) {
                 router.replace('/valoracion');
             } else {
-                avisar('No se pudo guardar', data.message || 'Inténtalo de nuevo.');
+                avisar('No se pudo guardar', 'Inténtalo de nuevo en un momento.');
             }
-        } catch (e: any) {
-            avisar('Error de conexión', e.message);
+        } catch {
+            avisar('No hay conexión', 'Revisa tu internet e inténtalo de nuevo.');
         } finally {
             setGuardando(false);
         }
@@ -66,104 +74,69 @@ export default function ConsentimientoScreen() {
         router.replace('/login');
     };
 
-    const Casilla = ({ marcada, onPress, texto }: { marcada: boolean; onPress: () => void; texto: string }) => (
-        <TouchableOpacity
-            style={[styles.casilla, { backgroundColor: colors.card, borderColor: marcada ? '#2563EB' : colors.cardBorder }]}
-            onPress={onPress}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: marcada }}
-        >
-            <Ionicons name={marcada ? 'checkbox' : 'square-outline'} size={36} color={marcada ? '#2563EB' : colors.textSecondary} />
-            <Text style={[styles.casillaTexto, { color: colors.text }]}>{texto}</Text>
-        </TouchableOpacity>
-    );
+    const faltan = Number(!aceptaDatos) + Number(!entiendeAviso);
 
     return (
-        <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.bg }]}>
-            <StatusBar barStyle={colors.statusBarStyle} backgroundColor={colors.bg} />
-            <ScrollView contentContainerStyle={styles.contenido}>
-                <View style={styles.webContainer}>
-                    <Ionicons name="shield-checkmark" size={56} color="#2563EB" style={{ alignSelf: 'center' }} />
-                    <Text style={[styles.titulo, { color: colors.text }]}>Aviso de privacidad</Text>
-                    <Text style={[styles.subtitulo, { color: colors.textSecondary }]}>
-                        Antes de empezar, lee cómo usamos tu información.
-                    </Text>
+        <Pantalla ancho="normal">
+            <Encabezado titulo="Aviso de privacidad" subtitulo="Antes de empezar, lee cómo usamos tu información." />
 
-                    {SECCIONES_AVISO.map(s => (
-                        <View key={s.titulo} style={[styles.tarjeta, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-                            <Text style={[styles.tarjetaTitulo, { color: colors.text }]}>{s.titulo}</Text>
-                            <Text style={[styles.tarjetaTexto, { color: colors.textSecondary }]}>{s.texto}</Text>
-                        </View>
-                    ))}
-
-                    {/* RD06: aviso de que la app no sustituye la valoración médica */}
-                    <View style={[styles.avisoMedico, colors.isDark && { backgroundColor: '#451a03', borderColor: '#92400e' }]}>
-                        <Ionicons name="medkit" size={32} color="#D97706" />
-                        <Text style={[styles.avisoMedicoTexto, colors.isDark && { color: '#fcd34d' }]}>
-                            VitalApp es una herramienta de apoyo al bienestar. No sustituye la valoración ni el tratamiento de tu médico.
-                            Si tienes una enfermedad del corazón, fragilidad o te operaron recientemente, consulta a tu médico antes de hacer ejercicio.
-                        </Text>
+            {SECCIONES_AVISO.map((s, i) => (
+                <Tarjeta key={s.titulo}>
+                    <View style={styles.filaIcono}>
+                        <IconoCuadro nombre={ICONOS_AVISO[i] ?? 'information-circle'} color="azul" />
+                        <Texto variante="titulo3" style={{ flex: 1 }}>{s.titulo}</Texto>
                     </View>
+                    <Texto>{s.texto}</Texto>
+                </Tarjeta>
+            ))}
 
-                    <Casilla
-                        marcada={aceptaDatos}
-                        onPress={() => setAceptaDatos(v => !v)}
-                        texto="Acepto que VitalApp use mis datos de salud para recomendarme ejercicios."
-                    />
-                    <Casilla
-                        marcada={entiendeAviso}
-                        onPress={() => setEntiendeAviso(v => !v)}
-                        texto="Entiendo que la app no sustituye a mi médico."
-                    />
-
-                    <TouchableOpacity
-                        style={[styles.botonPrincipal, !puedeContinuar && styles.botonDeshabilitado]}
-                        onPress={aceptar}
-                        disabled={!puedeContinuar || guardando}
-                    >
-                        {guardando
-                            ? <ActivityIndicator color="#FFFFFF" />
-                            : <Text style={styles.botonPrincipalTexto}>Acepto y continúo</Text>}
-                    </TouchableOpacity>
-
-                    <TouchableOpacity style={styles.botonSecundario} onPress={rechazar}>
-                        <Text style={[styles.botonSecundarioTexto, { color: colors.textSecondary }]}>
-                            No acepto (cerrar sesión)
-                        </Text>
-                    </TouchableOpacity>
+            {/* RD06: aviso de que la app no sustituye la valoración médica */}
+            <Tarjeta tono="aviso">
+                <View style={styles.filaIcono}>
+                    <Ionicons name="medkit-outline" size={icono.normal} color={p.avisoTexto} />
+                    <Texto variante="titulo3" color="avisoTexto" style={{ flex: 1 }}>Importante</Texto>
                 </View>
-            </ScrollView>
-        </SafeAreaView>
+                <Texto color="avisoTexto">
+                    VitalApp es una herramienta de apoyo al bienestar. No sustituye la valoración ni el tratamiento de tu médico.
+                    Si tienes una enfermedad del corazón, fragilidad o te operaron recientemente, consulta a tu médico antes de hacer ejercicio.
+                </Texto>
+            </Tarjeta>
+
+            <Casilla
+                marcada={aceptaDatos}
+                onCambiar={() => setAceptaDatos(v => !v)}
+                texto="Acepto que VitalApp use mis datos de salud para recomendarme ejercicios."
+            />
+            <Casilla
+                marcada={entiendeAviso}
+                onCambiar={() => setEntiendeAviso(v => !v)}
+                texto="Entiendo que la app no sustituye a mi médico."
+            />
+
+            {!puedeContinuar && (
+                <Texto variante="cuerpoFuerte" accessibilityLiveRegion="polite">
+                    {faltan === 2 ? 'Marca las 2 casillas para continuar.' : 'Marca la casilla que falta para continuar.'}
+                </Texto>
+            )}
+            <Boton
+                texto="Acepto y continúo"
+                icono="checkmark-circle-outline"
+                deshabilitado={!puedeContinuar}
+                cargando={guardando}
+                hint="Guarda tu aceptación y abre las preguntas de salud"
+                onPress={aceptar}
+            />
+            <Boton
+                variante="secundario"
+                texto="No acepto y cierro sesión"
+                icono="close-circle-outline"
+                hint="Sale de tu cuenta sin guardar datos de salud"
+                onPress={rechazar}
+            />
+        </Pantalla>
     );
 }
 
 const styles = StyleSheet.create({
-    safeArea: { flex: 1 },
-    contenido: { padding: 20, paddingBottom: 48 },
-    webContainer: { width: '100%', maxWidth: 600, alignSelf: 'center' },
-    titulo: { fontSize: 30, fontWeight: '800', textAlign: 'center', marginTop: 12 },
-    subtitulo: { fontSize: 19, textAlign: 'center', marginTop: 8, marginBottom: 20, lineHeight: 27 },
-    tarjeta: { borderWidth: 1, borderRadius: 16, padding: 18, marginBottom: 12 },
-    tarjetaTitulo: { fontSize: 21, fontWeight: '700', marginBottom: 6 },
-    tarjetaTexto: { fontSize: 18, lineHeight: 27 },
-    avisoMedico: {
-        flexDirection: 'row', gap: 12, alignItems: 'flex-start',
-        backgroundColor: '#FFFBEB', borderColor: '#FCD34D', borderWidth: 2,
-        borderRadius: 16, padding: 18, marginVertical: 12,
-    },
-    avisoMedicoTexto: { flex: 1, fontSize: 18, lineHeight: 27, color: '#92400E', fontWeight: '600' },
-    casilla: {
-        flexDirection: 'row', alignItems: 'center', gap: 14,
-        borderWidth: 2, borderRadius: 16, padding: 16, marginBottom: 12, minHeight: 64,
-    },
-    casillaTexto: { flex: 1, fontSize: 19, lineHeight: 27, fontWeight: '600' },
-    botonPrincipal: {
-        backgroundColor: '#1D4ED8', borderRadius: 16, minHeight: 64,
-        justifyContent: 'center', alignItems: 'center', marginTop: 12,
-        ...Platform.select({ web: { cursor: 'pointer' } as any }),
-    },
-    botonDeshabilitado: { backgroundColor: '#94A3B8' },
-    botonPrincipalTexto: { color: '#FFFFFF', fontSize: 21, fontWeight: '800' },
-    botonSecundario: { minHeight: 56, justifyContent: 'center', alignItems: 'center', marginTop: 8 },
-    botonSecundarioTexto: { fontSize: 18, textDecorationLine: 'underline', fontWeight: '600' },
+    filaIcono: { flexDirection: 'row', alignItems: 'center', gap: espacio.xs + 4 },
 });

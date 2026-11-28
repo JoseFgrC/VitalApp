@@ -1,28 +1,23 @@
 import React, { useState, useEffect } from 'react';
-import {
-    View,
-    Text,
-    StyleSheet,
-    ScrollView,
-    TouchableOpacity,
-    ActivityIndicator,
-    SafeAreaView,
-    TextInput,
-    StatusBar,
-    Platform,
-    Image
-} from 'react-native';
+import { View, StyleSheet, Pressable, ActivityIndicator, Image } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { sesion } from '../utils/sesion';
 import { API_URL } from '../constants/config';
+import { espacio, radio, tactil, icono } from '../constants/theme';
 import { fetchSeguro } from '../utils/api';
-import { textoIntensidad, colorIntensidad, textoDuracion } from '../utils/textos';
+import { textoIntensidad, textoDuracion } from '../utils/textos';
 import { evaluarEjercicio, cargarCondiciones as cargarCondicionesUsuario, resumenCondiciones } from '../utils/condiciones';
-import MenuInferior from '../components/MenuInferior';
 import { useTheme } from '../hooks/useTheme';
 import { getVideoIdForExercise } from '../constants/exercises';
+import Pantalla from '../components/ui/Pantalla';
+import Encabezado from '../components/ui/Encabezado';
+import IconoCuadro from '../components/ui/IconoCuadro';
+import Cuadricula from '../components/ui/Cuadricula';
+import Tarjeta from '../components/ui/Tarjeta';
+import Texto from '../components/ui/Texto';
+import Boton from '../components/ui/Boton';
+import Campo from '../components/ui/Campo';
 
 interface Ejercicio {
     id: number;
@@ -46,7 +41,7 @@ export default function EjerciciosScreen() {
     // Aviso cuando no hay ejercicios por falta de valoración o por nivel 0
     const [avisoNivel, setAvisoNivel] = useState<{ requiereValoracion: boolean; mensaje: string } | null>(null);
     const router = useRouter();
-    const { colors } = useTheme();
+    const { paleta: p } = useTheme();
 
     useEffect(() => {
         cargarEjercicios();
@@ -152,9 +147,9 @@ export default function EjerciciosScreen() {
         return getVideoIdForExercise(ejercicio.nombre);
     };
 
-    const getCategoryIcon = (categoria: string) => {
+    const getCategoryIcon = (categoria: string): keyof typeof Ionicons.glyphMap => {
         switch ((categoria || '').toLowerCase()) {
-            case 'cardio': return 'heart-outline';
+            case 'cardio': return 'heart-outline' as const;
             case 'zumba': return 'musical-notes-outline';
             case 'baile': return 'musical-note-outline';
             case 'fuerza': return 'barbell-outline';
@@ -177,646 +172,156 @@ export default function EjerciciosScreen() {
     // Mismas reglas que Inicio (utils/condiciones.ts)
     const getExerciseAdvice = (ejercicio: Ejercicio) => evaluarEjercicio(ejercicio.categoria, userConditions);
 
-    // Colores con contraste ≥ 4.5:1 (utils/textos.ts)
-    const getDificultadColor = (dificultad: string) => {
-        const c = colorIntensidad(dificultad, colors.isDark);
-        return { bg: c.fondo, text: c.texto };
-    };
-
     const visibleEjercicios = showOnlyRecommended
         ? filtrados.filter((ej) => !evaluarEjercicio(ej.categoria, userConditions).evitar)
         : filtrados;
 
+    // Solo se muestran las categorías que tienen ejercicios (menos botones, sin deslizar de lado)
+    const categoriasVisibles = categorias.filter(c => c === 'Todas' || ejercicios.some(e => e.categoria.toLowerCase() === c.toLowerCase()));
+
     if (cargando) {
         return (
-            <View style={styles.centeredContainer}>
-                <ActivityIndicator size="large" color="#2563EB" />
-                <Text style={styles.loadingText}>Preparando tus rutinas...</Text>
-            </View>
+            <Pantalla barraInferior ancho="grande" desplazable={false}>
+                <View style={styles.centro} accessible accessibilityLabel="Cargando ejercicios">
+                    <ActivityIndicator size="large" color={p.acento} />
+                    <Texto variante="secundario">Preparando tus ejercicios…</Texto>
+                </View>
+            </Pantalla>
         );
     }
 
     return (
-        <SafeAreaView style={[styles.safeArea, { backgroundColor: colors.bg }]}>
-            <StatusBar barStyle={colors.statusBarStyle} backgroundColor={colors.gradientStart} />
-            
-            <ScrollView 
-                style={styles.container}
-                contentContainerStyle={styles.scrollContent}
-                showsVerticalScrollIndicator={false}
-            >
-                {/* Cabecera Premium */}
-                <LinearGradient
-                    colors={[colors.gradientStart, colors.gradientEnd]}
-                    style={styles.headerGradient}
-                >
-                <View style={styles.headerTop}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                        <TouchableOpacity onPress={() => router.push('/home')} style={{ marginRight: 16 }}>
-                            <Ionicons name="arrow-back" size={28} color="#FFFFFF" />
-                        </TouchableOpacity>
-                        <Text style={styles.headerTitle}>Explorar</Text>
-                    </View>
-                    <View style={styles.countBadge}>
-                        <Text style={styles.countText}>{visibleEjercicios.length} {visibleEjercicios.length === 1 ? 'ejercicio' : 'ejercicios'}</Text>
-                    </View>
-                </View>
-                <View style={styles.conditionBanner}>
-                    <Text style={styles.conditionBannerText} numberOfLines={2}>
-                        {userConditions.length > 0 ? `Condiciones registradas: ${conditionSummary}` : 'Marca tus condiciones en «Mi salud» para ver recomendaciones y ejercicios no recomendados.'}
-                    </Text>
-                </View>
-                
-                <View style={[styles.searchContainer, { backgroundColor: colors.card }]}>
-                    <Ionicons name="search" size={24} color={colors.textSecondary} style={styles.searchIcon} />
-                    <TextInput
-                        style={[styles.searchInput, { color: colors.text }]}
-                        placeholder="Buscar por nombre..."
-                        placeholderTextColor={colors.textSecondary}
-                        value={busqueda}
-                        onChangeText={setBusqueda}
-                        clearButtonMode="while-editing"
-                    />
-                </View>
+        <Pantalla barraInferior ancho="grande">
+            <Encabezado
+                titulo="Ejercicios"
+                subtitulo={`${visibleEjercicios.length} ${visibleEjercicios.length === 1 ? 'ejercicio' : 'ejercicios'} para tu nivel`}
+            />
 
-                {/* Filtro de Categorías */}
-                <ScrollView
-                    horizontal
-                    showsHorizontalScrollIndicator={false}
-                    style={styles.categoryScroll}
-                    contentContainerStyle={styles.categoryContent}
-                >
-                    {categorias.map((cat) => (
-                        <TouchableOpacity
-                            key={cat}
-                            style={[
-                                styles.categoryChip,
-                                categoriaSeleccionada === cat && styles.categoryChipActive,
-                                { backgroundColor: categoriaSeleccionada === cat ? '#FFFFFF' : 'rgba(255,255,255,0.15)' }
-                            ]}
-                            onPress={() => setCategoriaSeleccionada(cat)}
-                        >
-                            <Text style={[
-                                styles.categoryChipText,
-                                categoriaSeleccionada === cat && styles.categoryChipTextActive
-                            ]}>
-                                {cat}
-                            </Text>
-                        </TouchableOpacity>
-                    ))}
-                </ScrollView>
-                <View style={styles.recommendToggleRow}>
-                    <TouchableOpacity
-                        style={[
-                            styles.recommendToggle,
-                            showOnlyRecommended && styles.recommendToggleActive,
-                        ]}
-                        onPress={() => setShowOnlyRecommended((prev) => !prev)}
-                    >
-                        <Ionicons
-                            name={showOnlyRecommended ? 'eye' : 'eye-off'}
-                            size={18}
-                            color={showOnlyRecommended ? '#FFFFFF' : '#2563EB'}
-                        />
-                        <Text style={[
-                            styles.recommendToggleText,
-                            showOnlyRecommended && { color: '#FFFFFF' }
-                        ]}>
-                            {/* El texto dice lo que hará el botón al tocarlo */}
-                            {showOnlyRecommended ? 'Mostrar todos' : 'Ocultar no recomendados'}
-                        </Text>
-                    </TouchableOpacity>
-                </View>
-            </LinearGradient>
+            <Cuadricula maxColumnas={2}>
+            <Tarjeta tono="seccion" color="rosa" icono="heart" titulo="Tu salud">
+                <Texto>
+                    {userConditions.length > 0 ? `Condiciones registradas: ${conditionSummary}` : 'Marca tus condiciones en «Mi salud» para ver recomendaciones y ejercicios no recomendados.'}
+                </Texto>
+            </Tarjeta>
 
-                {avisoNivel ? (
-                    <View style={styles.emptyContainer}>
-                        <View style={styles.emptyIconCircle}>
-                            <Ionicons name={avisoNivel.requiereValoracion ? 'clipboard-outline' : 'medkit-outline'} size={60} color="#2563EB" />
-                        </View>
-                        <Text style={styles.emptyText}>{avisoNivel.requiereValoracion ? 'Falta tu valoración' : 'Consulta a tu médico'}</Text>
-                        <Text style={styles.emptySubtext}>{avisoNivel.mensaje}</Text>
-                        <TouchableOpacity
-                            style={{ marginTop: 20, backgroundColor: '#1D4ED8', borderRadius: 16, minHeight: 60, paddingHorizontal: 28, justifyContent: 'center' }}
-                            onPress={() => router.push('/valoracion')}
-                        >
-                            <Text style={{ color: '#FFFFFF', fontSize: 20, fontWeight: '800' }}>
-                                {avisoNivel.requiereValoracion ? 'Hacer la valoración' : 'Repetir la valoración'}
-                            </Text>
-                        </TouchableOpacity>
-                    </View>
-                ) : visibleEjercicios.length === 0 ? (
-                    <View style={styles.emptyContainer}>
-                        <View style={styles.emptyIconCircle}>
-                            <Ionicons name="search-outline" size={60} color="#94A3B8" />
-                        </View>
-                        <Text style={styles.emptyText}>No encontramos nada</Text>
-                        <Text style={styles.emptySubtext}>Prueba buscando con otras palabras</Text>
-                    </View>
-                ) : (
-                    visibleEjercicios.map((ejercicio, index) => {
-                        const videoId = getVideoId(ejercicio);
-                        const thumbnailUrl = videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : null;
-
+            {/* Buscar y filtrar */}
+            <Tarjeta icono="search" color="verde" titulo="Buscar y filtrar">
+                <Campo
+                    etiqueta="Buscar un ejercicio"
+                    placeholder="Escribe el nombre"
+                    value={busqueda}
+                    onChangeText={setBusqueda}
+                    clearButtonMode="while-editing"
+                />
+                <Texto variante="etiqueta">Tipo de ejercicio</Texto>
+                <View style={styles.chips} accessibilityRole="radiogroup" accessibilityLabel="Tipo de ejercicio">
+                    {categoriasVisibles.map((cat) => {
+                        const elegida = categoriaSeleccionada === cat;
                         return (
-                            <TouchableOpacity
-                                key={ejercicio.id}
-                                style={[styles.tarjetaEjercicio, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-                                onPress={() => verDetalle(ejercicio)}
-                                activeOpacity={0.9}
+                            <Pressable
+                                key={cat}
+                                onPress={() => setCategoriaSeleccionada(cat)}
+                                accessibilityRole="radio"
+                                accessibilityLabel={cat}
+                                accessibilityState={{ checked: elegida, selected: elegida }}
+                                style={[styles.chip, { borderColor: elegida ? p.colores.verde.fuerte : p.bordeControl, backgroundColor: elegida ? p.colores.verde.fuerte : p.fondoSecundario }, elegida && { borderWidth: 3 }]}
                             >
-                                {/* Video Thumbnail */}
-                                {thumbnailUrl && (
-                                    <View style={styles.thumbnailContainer}>
-                                        <Image
-                                            source={{ uri: thumbnailUrl }}
-                                            style={styles.thumbnailImage}
-                                            resizeMode="cover"
-                                        />
-                                        {/* Play button overlay */}
-                                        <View style={styles.playOverlay}>
-                                            <View style={styles.playButton}>
-                                                <Ionicons name="play" size={32} color="#FFFFFF" />
-                                            </View>
-                                        </View>
-                                        {/* Duration badge */}
-                                        <View style={styles.durationBadge}>
-                                            <Ionicons name="time-outline" size={12} color="#FFFFFF" />
-                                            <Text style={styles.durationBadgeText}>
-                                                {Math.round(ejercicio.duracion / 60)} minutos
-                                            </Text>
-                                        </View>
-                                        {/* Category badge */}
-                                        <View style={styles.categoryBadge}>
-                                            <Ionicons name={getCategoryIcon(ejercicio.categoria)} size={12} color="#FFFFFF" />
-                                            <Text style={styles.categoryBadgeText}>{ejercicio.categoria}</Text>
-                                        </View>
-                                    </View>
-                                )}
-
-                                {/* Card content */}
-                                <View style={styles.cardContent}>
-                                    <View style={styles.tarjetaHeader}>
-                                        <View style={[styles.tarjetaIconContainer, { backgroundColor: colors.settingIconBg }]}>
-                                            <Ionicons
-                                                name={getCategoryIcon(ejercicio.categoria)}
-                                                size={28}
-                                                color={colors.isDark ? '#60A5FA' : '#2563EB'}
-                                            />
-                                        </View>
-                                        <View style={styles.tarjetaInfo}>
-                                            <Text style={[styles.ejercicioNombre, { color: colors.text }]} numberOfLines={2}>{ejercicio.nombre}</Text>
-                                            <Text style={[styles.ejercicioDescripcion, { color: colors.textSecondary }]} numberOfLines={2}>
-                                                {ejercicio.descripcion}
-                                            </Text>
-                                        </View>
-                                    </View>
-                                    
-                                    {/* Rojo: no recomendado. Amarillo: solo precaución (p. ej. diabetes) */}
-                                    {(() => {
-                                        const { aviso, evitar } = getExerciseAdvice(ejercicio);
-                                        if (!aviso) return null;
-                                        return evitar ? (
-                                            <View style={[styles.warningBanner, { backgroundColor: '#FEE2E2', borderColor: '#FECACA', marginTop: 12, marginHorizontal: 0 }]}>
-                                                <Ionicons name="warning-outline" size={24} color="#991B1B" />
-                                                <Text style={styles.warningText}>{aviso}</Text>
-                                            </View>
-                                        ) : (
-                                            <View style={[styles.warningBanner, { backgroundColor: '#FEF9C3', borderColor: '#CA8A04', marginTop: 12, marginHorizontal: 0 }]}>
-                                                <Ionicons name="alert-circle-outline" size={24} color="#854D0E" />
-                                                <Text style={[styles.warningText, { color: '#713F12' }]}>{aviso}</Text>
-                                            </View>
-                                        );
-                                    })()}
-
-                                    <View style={[styles.divider, { backgroundColor: colors.cardBorder }]} />
-
-                                    {/* Duración e intensidad escritas, y un botón grande para abrir el ejercicio */}
-                                    <View style={styles.ejercicioFooter}>
-                                        <View style={[styles.footerBadge, { backgroundColor: colors.isDark ? '#334155' : '#F1F5F9' }]}>
-                                            <Ionicons name="time-outline" size={24} color={colors.text} />
-                                            <Text style={[styles.footerText, { color: colors.text }]}>
-                                                {textoDuracion(ejercicio.duracion)}
-                                            </Text>
-                                        </View>
-                                        <View style={[styles.footerBadge, { backgroundColor: getDificultadColor(ejercicio.dificultad).bg }]}>
-                                            <Ionicons name="bar-chart-outline" size={24} color={getDificultadColor(ejercicio.dificultad).text} />
-                                            <Text style={[styles.dificultad, { color: getDificultadColor(ejercicio.dificultad).text }]}>
-                                                {textoIntensidad(ejercicio.dificultad)}
-                                            </Text>
-                                        </View>
-                                    </View>
-                                    <View style={styles.verVideoBadge}>
-                                        <Ionicons name="play-circle" size={30} color="#FFFFFF" />
-                                        <Text style={styles.verVideoText}>Ver ejercicio</Text>
-                                    </View>
-                                </View>
-                            </TouchableOpacity>
+                                {elegida && <Ionicons name="checkmark" size={20} color={p.sobreAcento} />}
+                                <Texto variante="etiqueta" color={elegida ? 'sobreAcento' : 'texto'}>{cat}</Texto>
+                            </Pressable>
                         );
-                    })
-                )}
-            </ScrollView>
+                    })}
+                </View>
+                {/* El texto dice lo que hará el botón al tocarlo */}
+                <Boton
+                    variante="secundario"
+                    color="verde"
+                    texto={showOnlyRecommended ? 'Mostrar todos' : 'Ocultar no recomendados'}
+                    icono={showOnlyRecommended ? 'eye-outline' : 'eye-off-outline'}
+                    hint={showOnlyRecommended ? 'Vuelve a mostrar también los no recomendados' : 'Deja solo los ejercicios seguros para tu salud'}
+                    onPress={() => setShowOnlyRecommended((prev) => !prev)}
+                />
+            </Tarjeta>
+            </Cuadricula>
 
-            <MenuInferior />
-        </SafeAreaView>
+            {avisoNivel ? (
+                <Tarjeta tono={avisoNivel.requiereValoracion ? 'normal' : 'aviso'}>
+                    <Texto variante="titulo2" color={avisoNivel.requiereValoracion ? 'texto' : 'avisoTexto'}>
+                        {avisoNivel.requiereValoracion ? 'Falta tu valoración' : 'Consulta a tu médico'}
+                    </Texto>
+                    <Texto color={avisoNivel.requiereValoracion ? 'texto' : 'avisoTexto'}>{avisoNivel.mensaje}</Texto>
+                    <Boton
+                        texto={avisoNivel.requiereValoracion ? 'Hacer la valoración' : 'Repetir la valoración'}
+                        icono="clipboard-outline"
+                        color="verde"
+                        onPress={() => router.push('/valoracion')}
+                    />
+                </Tarjeta>
+            ) : visibleEjercicios.length === 0 ? (
+                <Tarjeta>
+                    <Texto variante="titulo3">No encontramos nada</Texto>
+                    <Texto variante="secundario">Prueba con otras palabras o elige «Todas».</Texto>
+                </Tarjeta>
+            ) : (
+                <Cuadricula>
+                {visibleEjercicios.map((ejercicio) => {
+                    const videoId = getVideoId(ejercicio);
+                    const thumbnailUrl = videoId ? `https://img.youtube.com/vi/${videoId}/hqdefault.jpg` : null;
+                    const { aviso, evitar } = getExerciseAdvice(ejercicio);
+                    return (
+                        <Tarjeta key={ejercicio.id}>
+                            {thumbnailUrl && (
+                                <Image
+                                    source={{ uri: thumbnailUrl }}
+                                    style={styles.miniatura}
+                                    resizeMode="cover"
+                                    accessibilityLabel={`Imagen del video: ${ejercicio.nombre}`}
+                                />
+                            )}
+                            <View style={styles.filaIcono}>
+                                <IconoCuadro nombre={getCategoryIcon(ejercicio.categoria).replace('-outline', '') as any} color="verde" />
+                                <Texto variante="etiqueta" colorSeccion="verde">{ejercicio.categoria}</Texto>
+                            </View>
+                            <Texto variante="titulo3">{ejercicio.nombre}</Texto>
+                            {!!ejercicio.descripcion && <Texto variante="secundario">{ejercicio.descripcion}</Texto>}
+
+                            {/* Rojo: no recomendado. Amarillo: solo precaución (p. ej. diabetes) */}
+                            {!!aviso && (
+                                <Tarjeta tono={evitar ? 'alerta' : 'aviso'} style={{ padding: espacio.s }}>
+                                    <View style={styles.filaIcono}>
+                                        <Ionicons name={evitar ? 'warning-outline' : 'alert-circle-outline'} size={icono.normal} color={evitar ? p.peligroTexto : p.avisoTexto} />
+                                        <Texto variante="cuerpoFuerte" color={evitar ? 'peligroTexto' : 'avisoTexto'} style={{ flex: 1 }}>
+                                            {evitar ? 'No recomendado' : 'Precaución'}
+                                        </Texto>
+                                    </View>
+                                    <Texto color={evitar ? 'texto' : 'avisoTexto'}>{aviso}</Texto>
+                                </Tarjeta>
+                            )}
+
+                            <Texto>{textoDuracion(ejercicio.duracion)} · {textoIntensidad(ejercicio.dificultad)}</Texto>
+                            <View style={styles.flex1} />
+                            <Boton
+                                texto="Ver ejercicio"
+                                color="verde"
+                                icono="play"
+                                etiqueta={`Ver ejercicio: ${ejercicio.nombre}`}
+                                hint="Abre el video y las instrucciones"
+                                onPress={() => verDetalle(ejercicio)}
+                            />
+                        </Tarjeta>
+                    );
+                })}
+                </Cuadricula>
+            )}
+        </Pantalla>
     );
 }
 
 const styles = StyleSheet.create({
-    safeArea: {
-        flex: 1,
-        backgroundColor: '#F8FAFC'
-    },
-    centeredContainer: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: '#F8FAFC'
-    },
-    loadingText: {
-        marginTop: 16,
-        fontSize: 18,
-        fontWeight: '600',
-        color: '#1E293B',
-    },
-    headerGradient: {
-        paddingHorizontal: 24,
-        paddingTop: 20,
-        paddingBottom: 40,
-        borderBottomLeftRadius: 32,
-        borderBottomRightRadius: 32,
-        ...Platform.select({
-            ios: {
-                shadowColor: '#1E3A8A',
-                shadowOffset: { width: 0, height: 8 },
-                shadowOpacity: 0.15,
-                shadowRadius: 16,
-            },
-            android: {
-                elevation: 8,
-            },
-            web: {
-                boxShadow: '0 8px 16px rgba(30, 58, 138, 0.15)',
-            }
-        }),
-    },
-    headerTop: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        rowGap: 8,
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 8,
-    },
-    headerTitle: {
-        fontSize: 36,
-        fontWeight: '900',
-        color: '#FFFFFF',
-    },
-    countBadge: {
-        backgroundColor: 'rgba(255,255,255,0.2)',
-        paddingHorizontal: 16,
-        paddingVertical: 8,
-        borderRadius: 20,
-    },
-    countText: {
-        color: '#FFFFFF',
-        fontSize: 18,
-        fontWeight: '700',
-    },
-    headerSubtitle: {
-        fontSize: 18,
-        color: '#DBEAFE',
-        marginBottom: 24,
-        fontWeight: '500',
-    },
-    searchContainer: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#FFFFFF',
-        borderRadius: 20,
-        paddingHorizontal: 20,
-        height: 60,
-        ...Platform.select({
-            ios: {
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.1,
-                shadowRadius: 12,
-            },
-            android: {
-                elevation: 5,
-            },
-            web: {
-                boxShadow: '0 4px 12px rgba(0, 0, 0, 0.1)',
-            }
-        }),
-    },
-    searchIcon: {
-        marginRight: 12,
-    },
-    searchInput: {
-        flex: 1,
-        fontSize: 18,
-        color: '#1E293B',
-        fontWeight: '500',
-        height: '100%',
-    },
-    container: {
-        flex: 1,
-        marginTop: 16,
-    },
-    scrollContent: {
-        paddingHorizontal: 20,
-        paddingBottom: 100,
-    },
-    emptyContainer: {
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 80,
-    },
-    emptyIconCircle: {
-        width: 120,
-        height: 120,
-        borderRadius: 60,
-        backgroundColor: '#F1F5F9',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 24,
-    },
-    emptyText: {
-        fontSize: 22,
-        fontWeight: '800',
-        color: '#1E293B',
-        marginBottom: 8,
-    },
-    emptySubtext: {
-        fontSize: 18,
-        color: '#64748B',
-    },
-    conditionBanner: {
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderRadius: 20,
-        backgroundColor: 'rgba(255,255,255,0.2)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.3)',
-        marginBottom: 16,
-    },
-    conditionBannerText: {
-        color: '#FFFFFF',
-        fontSize: 18,
-        fontWeight: '600',
-        lineHeight: 24,
-    },
-    warningBanner: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        borderRadius: 16,
-        borderWidth: 1,
-        padding: 12,
-        marginHorizontal: 20,
-        marginBottom: 14,
-    },
-    warningText: {
-        flex: 1,
-        fontSize: 18,
-        lineHeight: 25,
-        color: '#991B1B',
-        fontWeight: '700',
-    },
-    recommendToggleRow: {
-        flexDirection: 'row',
-        justifyContent: 'flex-end',
-        marginTop: 12,
-    },
-    recommendToggle: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        borderRadius: 999,
-        borderWidth: 1,
-        borderColor: '#2563EB',
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        backgroundColor: 'rgba(255,255,255,0.15)',
-    },
-    recommendToggleActive: {
-        backgroundColor: '#2563EB',
-    },
-    recommendToggleText: {
-        color: '#2563EB',
-        fontSize: 18,
-        fontWeight: '700',
-    },
-    tarjetaEjercicio: { 
-        backgroundColor: '#FFFFFF', 
-        borderRadius: 24, 
-        padding: 20, 
-        marginBottom: 16,
-        overflow: 'hidden',
-        ...Platform.select({
-            ios: {
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: 6 },
-                shadowOpacity: 0.08,
-                shadowRadius: 16,
-            },
-            android: {
-                elevation: 4,
-            },
-            web: {
-                boxShadow: '0 6px 20px rgba(0, 0, 0, 0.08)',
-            }
-        }),
-        borderWidth: 1,
-        borderColor: '#E2E8F0',
-    },
-    thumbnailContainer: {
-        width: '100%',
-        height: 200,
-        position: 'relative',
-        backgroundColor: '#0F172A',
-    },
-    thumbnailImage: {
-        width: '100%',
-        height: '100%',
-    },
-    playOverlay: {
-        ...StyleSheet.absoluteFillObject,
-        justifyContent: 'center',
-        alignItems: 'center',
-        backgroundColor: 'rgba(0, 0, 0, 0.25)',
-    },
-    playButton: {
-        width: 64,
-        height: 64,
-        borderRadius: 32,
-        backgroundColor: 'rgba(37, 99, 235, 0.9)',
-        justifyContent: 'center',
-        alignItems: 'center',
-        paddingLeft: 4,
-        ...Platform.select({
-            ios: {
-                shadowColor: '#2563EB',
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.4,
-                shadowRadius: 12,
-            },
-            android: {
-                elevation: 8,
-            },
-            web: {
-                boxShadow: '0 4px 16px rgba(37, 99, 235, 0.4)',
-            }
-        }),
-    },
-    durationBadge: {
-        position: 'absolute',
-        bottom: 12,
-        right: 12,
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: 'rgba(0, 0, 0, 0.7)',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 8,
-        gap: 4,
-    },
-    durationBadgeText: {
-        color: '#FFFFFF',
-        fontSize: 18,
-        fontWeight: '700',
-    },
-    categoryBadge: {
-        position: 'absolute',
-        top: 12,
-        left: 12,
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: 'rgba(37, 99, 235, 0.85)',
-        paddingHorizontal: 10,
-        paddingVertical: 5,
-        borderRadius: 8,
-        gap: 4,
-    },
-    categoryBadgeText: {
-        color: '#FFFFFF',
-        fontSize: 18,
-        fontWeight: '700',
-    },
-    cardContent: {
-        padding: 20,
-    },
-    verVideoBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 10,
-        minHeight: 60,
-        marginTop: 16,
-        borderRadius: 16,
-        backgroundColor: '#1D4ED8',
-    },
-    verVideoText: {
-        color: '#FFFFFF',
-        fontSize: 20,
-        fontWeight: '800',
-    },
-    tarjetaHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    tarjetaIconContainer: {
-        width: 64,
-        height: 64,
-        borderRadius: 24,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginRight: 16,
-    },
-    tarjetaInfo: {
-        flex: 1,
-    },
-    ejercicioNombre: {
-        fontSize: 22,
-        fontWeight: '800',
-        marginBottom: 6,
-        lineHeight: 28,
-    },
-    ejercicioDescripcion: {
-        fontSize: 18,
-        lineHeight: 26,
-    },
-    divider: {
-        height: 1,
-        backgroundColor: '#F1F5F9',
-        marginVertical: 16,
-    },
-    ejercicioFooter: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 10,
-    },
-    footerBadge: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderRadius: 14,
-    },
-    footerText: {
-        fontSize: 18,
-        fontWeight: '700',
-    },
-    dificultad: {
-        fontSize: 18,
-        fontWeight: '800',
-    },
-    categoryScroll: {
-        marginTop: 10,
-        marginHorizontal: -24,
-    },
-    categoryContent: {
-        paddingLeft: 24,
-        paddingRight: 100,
-        gap: 12,
-        alignItems: 'center',
-        paddingVertical: 12, // Give room for chips and shadows
-    },
-    categoryChip: {
-        paddingHorizontal: 20,
-        paddingVertical: 10,
-        borderRadius: 20,
-        backgroundColor: 'rgba(255,255,255,0.15)',
-        borderWidth: 1,
-        borderColor: 'rgba(255,255,255,0.2)',
-    },
-    categoryChipActive: {
-        backgroundColor: '#FFFFFF',
-        ...Platform.select({
-            ios: {
-                shadowColor: '#000',
-                shadowOffset: { width: 0, height: 4 },
-                shadowOpacity: 0.1,
-                shadowRadius: 8,
-            },
-            android: {
-                elevation: 4,
-            },
-            web: {
-                boxShadow: '0 4px 8px rgba(0, 0, 0, 0.1)',
-            }
-        }),
-    },
-    categoryChipText: {
-        fontSize: 18,
-        fontWeight: '700',
-        color: '#DBEAFE',
-    },
-    categoryChipTextActive: {
-        color: '#1E3A8A',
-    },
+    centro: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: espacio.s, minHeight: 300 },
+    flex1: { flexGrow: 1 },
+    chips: { flexDirection: 'row', flexWrap: 'wrap', gap: tactil.separacion },
+    chip: { minHeight: tactil.minimo, minWidth: tactil.minimo, paddingHorizontal: espacio.s, flexDirection: 'row', gap: 4, alignItems: 'center', justifyContent: 'center', borderRadius: radio, borderWidth: 2 },
+    filaIcono: { flexDirection: 'row', alignItems: 'center', gap: espacio.xs },
+    miniatura: { width: '100%', aspectRatio: 16 / 9, borderRadius: radio, backgroundColor: '#000000' },
 });
