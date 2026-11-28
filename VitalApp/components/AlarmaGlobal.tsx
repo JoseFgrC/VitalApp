@@ -1,12 +1,14 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
-    View, Text, StyleSheet, Modal, TouchableOpacity,
-    Platform
-} from 'react-native';
+import { View, StyleSheet, Modal, ScrollView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { sesion } from '../utils/sesion';
+import { espacio, radio, radioTarjeta, tactil, icono, sombra, SECCION } from '../constants/theme';
+import { useTheme } from '../hooks/useTheme';
+import Texto from './ui/Texto';
+import Boton from './ui/Boton';
+import IconoCuadro from './ui/IconoCuadro';
 import {
     RecordatorioItem,
     obtenerRecordatoriosLocales,
@@ -29,6 +31,8 @@ const DIAS_LETRAS: Record<number, string> = {
 
 export default function AlarmaGlobal() {
     const router = useRouter();
+    const { paleta: p } = useTheme();
+    const turquesa = p.colores[SECCION.recordatorios];
     const [alarmaActiva, setAlarmaActiva] = useState<RecordatorioItem | null>(null);
     const [modalVisible, setModalVisible] = useState(false);
     const ultimoDisparoRef = useRef<string>('');
@@ -79,8 +83,9 @@ export default function AlarmaGlobal() {
                 const notifPref = await AsyncStorage.getItem('notifications');
                 if (notifPref === 'false') return;
 
-                // Sin sesión activa no se revisan recordatorios (evita bucle de 401)
-                const token = await AsyncStorage.getItem('jwtToken');
+                // Sin sesión activa no se revisan recordatorios (evita bucle de 401).
+                // La sesión es por pestaña en la web (utils/sesion.ts).
+                const token = await sesion.getItem('jwtToken');
                 if (!token) return;
 
                 // Verificar si hay una alarma pospuesta pendiente
@@ -155,6 +160,8 @@ export default function AlarmaGlobal() {
 
     const infoHora = formatearHora12(alarmaActiva.hora);
 
+    // Aviso en pantalla con el sistema de diseño: tarjeta del tema (claro u oscuro), cuadro de
+    // ícono turquesa (color de Recordatorios), letra ≥ 18 px y botones de ≥ 60 px.
     return (
         <Modal
             visible={modalVisible}
@@ -162,209 +169,86 @@ export default function AlarmaGlobal() {
             animationType="fade"
             onRequestClose={handleCerrar}
         >
-            <View style={st.overlay}>
-                <View style={st.card}>
-                    {/* Icono de campana vibrante */}
-                    <LinearGradient
-                        colors={['#2563EB', '#1D4ED8']}
-                        style={st.iconWrap}
+            <View style={[st.velo, { backgroundColor: p.velo }]}>
+                <ScrollView contentContainerStyle={st.veloScroll}>
+                    <View
+                        style={[st.dialogo, { backgroundColor: p.fondoSecundario, borderColor: p.borde }, sombra(p.esOscuro)]}
+                        accessibilityViewIsModal
+                        accessibilityRole="alert"
                     >
-                        <Ionicons name="notifications" size={42} color="#FFFFFF" />
-                    </LinearGradient>
+                        <View style={st.cabecera}>
+                            <IconoCuadro nombre="notifications" color={SECCION.recordatorios} tamano={64} />
+                            <Texto variante="etiqueta" colorSeccion={SECCION.recordatorios} centrado>Recordatorio</Texto>
+                            <Texto variante="titulo2" centrado>¡Es hora de tu ejercicio!</Texto>
+                        </View>
 
-                    <Text style={st.badge}>RECORDATORIO VITAL</Text>
-                    <Text style={st.titulo}>¡Es hora de tu ejercicio!</Text>
+                        {/* Datos del recordatorio */}
+                        <View style={[st.cajaInfo, { backgroundColor: turquesa.suave }]}>
+                            <Ionicons name="time-outline" size={icono.normal} color={turquesa.texto} accessible={false} />
+                            <View style={{ flex: 1 }}>
+                                <Texto variante="cuerpoFuerte">{alarmaActiva.label || 'Rutina diaria'}</Texto>
+                                <Texto variante="cuerpoFuerte" colorSeccion={SECCION.recordatorios}>{infoHora.etiquetaCompleta}</Texto>
+                            </View>
+                        </View>
 
-                    {/* Caja de información del recordatorio */}
-                    <View style={st.cajaInfo}>
-                        <Ionicons name="time" size={24} color="#2563EB" />
-                        <View style={{ flex: 1 }}>
-                            <Text style={st.nombreRecordatorio}>
-                                {alarmaActiva.label || 'Rutina diaria'}
-                            </Text>
-                            <Text style={st.horaRecordatorio}>
-                                {infoHora.etiquetaCompleta}
-                            </Text>
+                        <Texto variante="secundario" centrado>
+                            Dedicar unos minutos a tu cuerpo hoy te dará más fuerza, equilibrio y energía para disfrutar tu día.
+                        </Texto>
+
+                        <Boton
+                            texto="Hacer mi ejercicio ahora"
+                            icono="play-circle"
+                            color="verde"
+                            hint="Abre la lista de ejercicios"
+                            onPress={handleIrAEjercicio}
+                        />
+                        <View style={st.filaSecundaria}>
+                            <Boton
+                                variante="secundario"
+                                texto="Posponer 5 min"
+                                icono="timer-outline"
+                                color={SECCION.recordatorios}
+                                hint="Vuelve a avisarte en 5 minutos"
+                                onPress={handlePosponer}
+                                style={st.flex1}
+                            />
+                            <Boton
+                                variante="secundario"
+                                texto="Listo, gracias"
+                                icono="checkmark"
+                                hint="Cierra el aviso"
+                                onPress={handleCerrar}
+                                style={st.flex1}
+                            />
                         </View>
                     </View>
-
-                    <Text style={st.mensaje}>
-                        Dedicar unos minutos a tu cuerpo hoy te dará más fuerza, equilibrio y energía para disfrutar tu día.
-                    </Text>
-
-                    {/* Botón principal grande */}
-                    <TouchableOpacity
-                        style={st.btnPrincipal}
-                        onPress={handleIrAEjercicio}
-                        activeOpacity={0.85}
-                    >
-                        <LinearGradient
-                            colors={['#16A34A', '#15803D']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={st.btnPrincipalGradiente}
-                        >
-                            <Ionicons name="play-circle" size={26} color="#FFFFFF" />
-                            <Text style={st.btnPrincipalTxt}>Hacer mi ejercicio ahora</Text>
-                        </LinearGradient>
-                    </TouchableOpacity>
-
-                    <View style={st.filaSecundaria}>
-                        <TouchableOpacity
-                            style={st.btnPosponer}
-                            onPress={handlePosponer}
-                            activeOpacity={0.7}
-                        >
-                            <Ionicons name="timer-outline" size={18} color="#475569" />
-                            <Text style={st.btnPosponerTxt}>Posponer 5 min</Text>
-                        </TouchableOpacity>
-
-                        <TouchableOpacity
-                            style={st.btnCerrar}
-                            onPress={handleCerrar}
-                            activeOpacity={0.7}
-                        >
-                            <Text style={st.btnCerrarTxt}>Listo, gracias</Text>
-                        </TouchableOpacity>
-                    </View>
-                </View>
+                </ScrollView>
             </View>
         </Modal>
     );
 }
 
 const st = StyleSheet.create({
-    overlay: {
-        flex: 1,
-        backgroundColor: 'rgba(11, 19, 43, 0.75)',
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: 20,
-        zIndex: 99999,
-        elevation: 99999,
-    },
-    card: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 28,
-        paddingHorizontal: 26,
-        paddingTop: 30,
-        paddingBottom: 24,
-        alignItems: 'center',
+    velo: { flex: 1 },
+    veloScroll: { flexGrow: 1, justifyContent: 'center', padding: espacio.s },
+    dialogo: {
         width: '100%',
-        maxWidth: 440,
-        ...Platform.select({
-            web: { boxShadow: '0 20px 50px rgba(0, 0, 0, 0.35)' },
-            ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.3, shadowRadius: 20 },
-            android: { elevation: 12 },
-        }),
+        maxWidth: 520,
+        alignSelf: 'center',
+        borderRadius: radioTarjeta,
+        borderWidth: 1,
+        padding: espacio.m,
+        gap: espacio.s,
     },
-    iconWrap: {
-        width: 80,
-        height: 80,
-        borderRadius: 40,
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 16,
-        ...Platform.select({
-            web: { boxShadow: '0 8px 24px rgba(37, 99, 235, 0.4)' },
-        }),
-    },
-    badge: {
-        fontSize: 12,
-        fontWeight: '800',
-        color: '#2563EB',
-        letterSpacing: 1.5,
-        marginBottom: 6,
-    },
-    titulo: {
-        fontSize: 24,
-        fontWeight: '900',
-        color: '#0F172A',
-        textAlign: 'center',
-        marginBottom: 14,
-    },
+    cabecera: { alignItems: 'center', gap: espacio.xs },
     cajaInfo: {
         flexDirection: 'row',
         alignItems: 'center',
-        gap: 12,
-        backgroundColor: '#EFF6FF',
-        borderWidth: 1.5,
-        borderColor: '#BFDBFE',
-        paddingHorizontal: 16,
-        paddingVertical: 12,
-        borderRadius: 16,
-        width: '100%',
-        marginBottom: 14,
+        gap: espacio.s,
+        padding: espacio.s,
+        borderRadius: radio,
+        minHeight: tactil.minimo,
     },
-    nombreRecordatorio: {
-        fontSize: 16,
-        fontWeight: '800',
-        color: '#1E3A8A',
-    },
-    horaRecordatorio: {
-        fontSize: 14,
-        fontWeight: '600',
-        color: '#2563EB',
-        marginTop: 2,
-    },
-    mensaje: {
-        fontSize: 14,
-        color: '#64748B',
-        textAlign: 'center',
-        lineHeight: 20,
-        marginBottom: 24,
-    },
-    btnPrincipal: {
-        width: '100%',
-        borderRadius: 16,
-        overflow: 'hidden',
-        marginBottom: 12,
-        ...Platform.select({
-            web: { boxShadow: '0 6px 20px rgba(22, 163, 74, 0.35)' },
-        }),
-    },
-    btnPrincipalGradiente: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 10,
-        paddingVertical: 16,
-    },
-    btnPrincipalTxt: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: '800',
-    },
-    filaSecundaria: {
-        flexDirection: 'row',
-        gap: 10,
-        width: '100%',
-    },
-    btnPosponer: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        backgroundColor: '#F1F5F9',
-        paddingVertical: 13,
-        borderRadius: 14,
-    },
-    btnPosponerTxt: {
-        color: '#475569',
-        fontSize: 14,
-        fontWeight: '700',
-    },
-    btnCerrar: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        paddingVertical: 13,
-        borderRadius: 14,
-    },
-    btnCerrarTxt: {
-        color: '#94A3B8',
-        fontSize: 14,
-        fontWeight: '600',
-    },
+    filaSecundaria: { flexDirection: 'row', flexWrap: 'wrap', gap: tactil.separacion },
+    flex1: { flexGrow: 1, flexBasis: 200 },
 });

@@ -36,3 +36,9 @@ yarn-error.log*
 
 # Configuración local de Claude Code (no se versiona)
 .claude/settings.local.json
+
+# Capturas y material de referencia
+docs/ui/
+VitalApp_Guia_tarjetas.pdf
+VitalBackend/debug_login.js
+VitalBackend/fix_admin.js

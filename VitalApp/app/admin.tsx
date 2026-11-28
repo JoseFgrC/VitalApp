@@ -1,17 +1,20 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
     View, Text, StyleSheet, ScrollView, TouchableOpacity,
-    SafeAreaView, TextInput, Alert, ActivityIndicator,
+    TextInput, ActivityIndicator,
     Modal, StatusBar, RefreshControl, Platform, Linking
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { sesion, borrarSesion } from '../utils/sesion';
 import { API_URL } from '../constants/config';
 import { fetchSeguro } from '../utils/api';
-import { avisar } from '../utils/dialogos';
 
+import { avisar, confirmar } from '../utils/dialogos';
+import { useTheme } from '../hooks/useTheme';
+import { useDisposicion } from '../hooks/useDisposicion';
+import { paletaClara, paletaOscura, tipografia, tipografiaEscritorio, espacio, radio, radioTarjeta, sombra, tactil, icono, ANCHO_MAXIMO_CONTENIDO, type Paleta } from '../constants/theme';
 // ─── Tipos ────────────────────────────────────────────────────────────────────
 
 type Seccion = 'videos' | 'rutinas' | 'usuarios';
@@ -40,13 +43,14 @@ interface FormRutina {
     descripcion: string;
     categoria: string;
     activo: number;
-    ejercicios: number[];
+    ejercicios: number[];   // id_video en orden
 }
 
 const RUTINA_VACIA: FormRutina = { titulo: '', descripcion: '', categoria: 'Movilidad', activo: 0, ejercicios: [] };
 
 const CATEGORIAS = ['Cardio', 'Zumba', 'Baile', 'Fuerza', 'Flexibilidad', 'Equilibrio', 'Movilidad', 'Silla', 'Relajación', 'Respiración', 'Pilates', 'Yoga'];
 
+// RN06: un ejercicio solo se muestra a los usuarios si está activo y tiene fuente documental
 const estaPublicado = (v: { activo: number; fuente_documental?: string; tiene_fuente?: number }) =>
     !!v.activo && (v.tiene_fuente !== undefined ? !!v.tiene_fuente : !!(v.fuente_documental || '').trim());
 
@@ -75,6 +79,7 @@ interface Video {
     fuente_documental: string;
     activo: number;
 }
+
 
 interface Usuario {
     id_usuario: number;
@@ -117,114 +122,150 @@ const api = async (path: string, method = 'GET', body?: object) => {
     return res.json();
 };
 
-// ─── Componentes de Formularios Estilizados ───────────────────────────────────
+// ─── Componente campo del formulario ─────────────────────────────────────────
 
 const Campo = ({
     label, value, onChangeText, keyboardType = 'default', multiline = false, placeholder = ''
 }: {
     label: string; value: string; onChangeText: (t: string) => void;
     keyboardType?: any; multiline?: boolean; placeholder?: string;
-}) => (
-    <View style={s.campoWrap}>
-        <Text style={s.campoLabel}>{label}</Text>
-        <TextInput
-            style={[s.campoInput, multiline && s.campoInputMulti]}
-            value={value}
-            onChangeText={onChangeText}
-            keyboardType={keyboardType}
-            multiline={multiline}
-            placeholder={placeholder}
-            placeholderTextColor="#94A3B8"
-        />
-    </View>
-);
+}) => {
+    const { s, p } = useEstilos();
+    return (
+        <View style={s.campoWrap}>
+            <Text style={s.campoLabel}>{label}</Text>
+            <TextInput
+                style={[s.campoInput, multiline && s.campoInputMulti]}
+                value={value}
+                onChangeText={onChangeText}
+                keyboardType={keyboardType}
+                multiline={multiline}
+                placeholder={placeholder}
+                placeholderTextColor={p.textoSecundario}
+                accessibilityLabel={label}
+            />
+        </View>
+    );
+};
 
+// Selector de opciones tipo chip
 const Selector = ({ label, opciones, valor, onSelect }: {
     label: string; opciones: string[]; valor: string;
     onSelect: (v: string) => void;
-}) => (
-    <View style={s.campoWrap}>
-        <Text style={s.campoLabel}>{label}</Text>
-        <View style={s.chipRow}>
-            {opciones.map(op => {
-                const activo = valor === op;
-                return (
+}) => {
+    const { s, p } = useEstilos();
+    return (
+        <View style={s.campoWrap}>
+            <Text style={s.campoLabel}>{label}</Text>
+            <View style={s.chipRow} accessibilityRole="radiogroup" accessibilityLabel={label}>
+                {opciones.map(op => (
                     <TouchableOpacity
                         key={op}
-                        style={[s.chip, activo && s.chipActivo]}
+                        style={[s.chip, valor === op && s.chipActivo]}
                         onPress={() => onSelect(op)}
-                        activeOpacity={0.7}
+                        accessibilityRole="radio"
+                        accessibilityState={{ checked: valor === op }}
                     >
-                        <Text style={[s.chipTxt, activo && s.chipTxtActivo]}>
+                        {valor === op && <Ionicons name="checkmark" size={20} color={p.sobreAcento} />}
+                        <Text style={[s.chipTxt, valor === op && s.chipTxtActivo]}>
                             {op.charAt(0).toUpperCase() + op.slice(1)}
                         </Text>
                     </TouchableOpacity>
-                );
-            })}
+                ))}
+            </View>
         </View>
-    </View>
-);
+    );
+};
 
-// ─── Modal Genérico Rediseñado ────────────────────────────────────────────────
+// Selector múltiple tipo chip
+const MultiSelector = ({ label, opciones, valoresStr, onChange }: {
+    label: string; opciones: string[]; valoresStr: string;
+    onChange: (v: string) => void;
+}) => {
+    const { s, p } = useEstilos();
+    const seleccionados = valoresStr ? valoresStr.split(',').map(s => s.trim()).filter(s => s) : [];
+    const toggle = (op: string) => {
+        if (op === 'Ninguna') {
+            onChange('');
+            return;
+        }
+        let nuevos;
+        if (seleccionados.includes(op)) {
+            nuevos = seleccionados.filter(s => s !== op);
+        } else {
+            nuevos = [...seleccionados.filter(s => s !== 'Ninguna'), op];
+        }
+        onChange(nuevos.join(', '));
+    };
+    return (
+        <View style={s.campoWrap}>
+            <Text style={s.campoLabel}>{label}</Text>
+            <View style={s.chipRow}>
+                {opciones.map(op => {
+                    const activo = seleccionados.includes(op) || (op === 'Ninguna' && seleccionados.length === 0);
+                    return (
+                        <TouchableOpacity
+                            key={op}
+                            style={[s.chip, activo && s.chipActivo]}
+                            onPress={() => toggle(op)}
+                            accessibilityRole="checkbox"
+                            accessibilityState={{ checked: activo }}
+                        >
+                            {activo && <Ionicons name="checkmark" size={20} color={p.sobreAcento} />}
+                            <Text style={[s.chipTxt, activo && s.chipTxtActivo]}>{op}</Text>
+                        </TouchableOpacity>
+                    );
+                })}
+            </View>
+        </View>
+    );
+};
+
+// ─── Modal genérico ───────────────────────────────────────────────────────────
 
 const ModalForm = ({ visible, titulo, onClose, onGuardar, cargando, children }: {
     visible: boolean; titulo: string; onClose: () => void;
     onGuardar: () => void; cargando: boolean; children: React.ReactNode;
-}) => (
-    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-        <View style={s.modalOverlay}>
-            <View style={s.modalCard}>
-                <View style={s.modalDragPill} />
-                <View style={s.modalHeader}>
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                        <View style={s.modalHeaderIconBadge}>
-                            <Ionicons name="create-outline" size={20} color="#2563EB" />
-                        </View>
-                        <Text style={s.modalTitulo}>{titulo}</Text>
+}) => {
+    const { s, p } = useEstilos();
+    return (
+        <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
+            <View style={s.modalOverlay}>
+                <View style={s.modalCard} accessibilityViewIsModal>
+                    <View style={s.modalHeader}>
+                        <Text style={s.modalTitulo} accessibilityRole="header">{titulo}</Text>
                     </View>
-                    <TouchableOpacity onPress={onClose} style={s.modalBtnCerrar} activeOpacity={0.7}>
-                        <Ionicons name="close" size={22} color="#64748B" />
-                    </TouchableOpacity>
-                </View>
-                <ScrollView
-                    style={s.modalScroll}
-                    contentContainerStyle={s.modalScrollContent}
-                    showsVerticalScrollIndicator={true}
-                    keyboardShouldPersistTaps="handled"
-                    bounces={true}
-                >
-                    {children}
-                    <View style={{ height: 24 }} />
-                </ScrollView>
-                <View style={s.modalFooter}>
-                    <TouchableOpacity
-                        style={[s.btnGuardar, cargando && s.btnDeshabilitado]}
-                        onPress={onGuardar}
-                        disabled={cargando}
-                        activeOpacity={0.85}
+                    <ScrollView
+                        style={s.modalScroll}
+                        showsVerticalScrollIndicator
+                        keyboardShouldPersistTaps="handled"
+                        bounces
                     >
-                        <LinearGradient
-                            colors={cargando ? ['#94A3B8', '#64748B'] : ['#2563EB', '#1D4ED8']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={s.btnGuardarGradiente}
+                        {children}
+                    </ScrollView>
+                    <View style={s.modalAcciones}>
+                        <TouchableOpacity
+                            style={[s.btnGuardar, cargando && s.btnDeshabilitado]}
+                            onPress={onGuardar}
+                            disabled={cargando}
+                            accessibilityRole="button"
+                            accessibilityState={{ disabled: cargando, busy: cargando }}
                         >
                             {cargando
-                                ? <ActivityIndicator color="#fff" />
-                                : (
-                                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                                        <Ionicons name="save-outline" size={19} color="#fff" />
-                                        <Text style={s.btnGuardarTxt}>Guardar cambios</Text>
-                                    </View>
-                                )
+                                ? <ActivityIndicator color={p.sobreAcento} />
+                                : <Text style={s.btnGuardarTxt}>Guardar cambios</Text>
                             }
-                        </LinearGradient>
-                    </TouchableOpacity>
+                        </TouchableOpacity>
+                        <TouchableOpacity style={s.btnSecundario} onPress={onClose} accessibilityRole="button" accessibilityHint="Cierra sin guardar">
+                            <Ionicons name="close" size={icono.normal} color={p.acentoTexto} />
+                            <Text style={s.btnSecundarioTxt}>Cancelar</Text>
+                        </TouchableOpacity>
+                    </View>
                 </View>
             </View>
-        </View>
-    </Modal>
-);
+        </Modal>
+    );
+};
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // PANTALLA PRINCIPAL
@@ -232,6 +273,7 @@ const ModalForm = ({ visible, titulo, onClose, onGuardar, cargando, children }: 
 
 export default function AdminScreen() {
     const router = useRouter();
+    const { s, p } = useEstilos();
     const [seccion, setSeccion] = useState<Seccion>('videos');
     const [cargando, setCargando] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
@@ -242,7 +284,7 @@ export default function AdminScreen() {
     const [rutinas, setRutinas] = useState<Rutina[]>([]);
     const [filtroVideos, setFiltroVideos] = useState<FiltroVideos>('todos');
 
-    // Rutinas
+    // Rutinas: modal, edición y buscador de ejercicios
     const [modalRutina, setModalRutina] = useState(false);
     const [rutinaEdit, setRutinaEdit] = useState<Rutina | null>(null);
     const [fRutina, setFRutina] = useState<FormRutina>(RUTINA_VACIA);
@@ -252,7 +294,7 @@ export default function AdminScreen() {
     const [modalVideo, setModalVideo] = useState(false);
     const [modalUsuario, setModalUsuario] = useState(false);
 
-    // Items en edición
+    // Item en edición (null = nuevo)
     const [videoEdit, setVideoEdit] = useState<Video | null>(null);
     const [usuarioEdit, setUsuarioEdit] = useState<Usuario | null>(null);
 
@@ -263,7 +305,7 @@ export default function AdminScreen() {
     // ── Verificar rol admin ────────────────────────────────────────────────────
     useEffect(() => {
         (async () => {
-            const rol = await AsyncStorage.getItem('userRol');
+            const rol = await sesion.getItem('userRol');
             if (rol !== 'admin') {
                 avisar('Acceso denegado', 'Esta sección es solo para administradores.');
                 router.replace('/home');
@@ -279,6 +321,7 @@ export default function AdminScreen() {
                 const d = await api('/admin/videos');
                 if (d.success) setVideos(d.videos);
             } else if (seccion === 'rutinas') {
+                // Las rutinas se arman con los ejercicios del catálogo
                 const [dr, dv] = await Promise.all([api('/admin/rutinas'), api('/admin/videos')]);
                 if (dr.success) setRutinas(dr.rutinas);
                 if (dv.success) setVideos(dv.videos);
@@ -296,7 +339,7 @@ export default function AdminScreen() {
 
     useEffect(() => { cargar(); }, [cargar]);
 
-    // ── Acciones Videos ────────────────────────────────────────────────────────
+    // ── CONFIG — acciones ──────────────────────────────────────────────────────
     const mostrarAlerta = (titulo: string, mensaje: string) => {
         if (Platform.OS === 'web') {
             window.alert(`${titulo}\n${mensaje}`);
@@ -337,18 +380,9 @@ export default function AdminScreen() {
         finally { setCargando(false); }
     };
 
-    const confirmarEliminacion = (titulo: string, mensaje: string, onConfirm: () => void) => {
-        if (Platform.OS === 'web') {
-            if (window.confirm(`${titulo}\n${mensaje}`)) {
-                onConfirm();
-            }
-        } else {
-            Alert.alert(titulo, mensaje, [
-                { text: 'Cancelar', style: 'cancel' },
-                { text: 'Eliminar', style: 'destructive', onPress: onConfirm }
-            ]);
-        }
-    };
+    // Mismo comportamiento: diálogo del navegador en web y Alert con «Cancelar / Eliminar» en el teléfono
+    const confirmarEliminacion = (titulo: string, mensaje: string, onConfirm: () => void) =>
+        confirmar(titulo, mensaje, 'Eliminar', onConfirm);
 
     const eliminarVideo = (v: Video) => {
         confirmarEliminacion('Eliminar video', `¿Eliminar "${v.nombre_video}"?`, async () => {
@@ -357,13 +391,13 @@ export default function AdminScreen() {
                 const d = await api(`/admin/videos/${v.id_video}`, 'DELETE');
                 if (d.success) { avisar('', 'Video eliminado.'); cargar(); }
                 else avisar('Error', d.message);
-            } catch (e: any) {
-                avisar('Error', e.message);
+            } catch {
+                avisar('No hay conexión', 'Revisa tu internet e inténtalo de nuevo.');
             } finally { setCargando(false); }
         });
     };
 
-    // ── Acciones Rutinas ───────────────────────────────────────────────────────
+    // ── RUTINAS — acciones ─────────────────────────────────────────────────────
     const abrirNuevaRutina = () => {
         setRutinaEdit(null);
         setFRutina(RUTINA_VACIA);
@@ -412,8 +446,8 @@ export default function AdminScreen() {
                 const d = await api(`/admin/rutinas/${r.id_rutina}`, 'DELETE');
                 if (d.success) cargar();
                 else avisar('Error', d.message);
-            } catch (e: any) {
-                avisar('Error', e.message);
+            } catch {
+                avisar('No hay conexión', 'Revisa tu internet e inténtalo de nuevo.');
             } finally { setCargando(false); }
         });
     };
@@ -427,7 +461,7 @@ export default function AdminScreen() {
         !fRutina.ejercicios.includes(v.id_video) &&
         (v.nombre_video + ' ' + v.categoria).toLowerCase().includes(buscarEjercicio.trim().toLowerCase()));
 
-    // ── Acciones Usuarios ──────────────────────────────────────────────────────
+    // ── USUARIOS — acciones ────────────────────────────────────────────────────
     const abrirEditarUsuario = (u: Usuario) => {
         setUsuarioEdit(u);
         setFUsuario({ ...u });
@@ -455,16 +489,18 @@ export default function AdminScreen() {
                 const d = await api(`/admin/usuarios/${u.id_usuario}`, 'DELETE');
                 if (d.success) { avisar('', `Usuario "${u.nombre}" eliminado.`); cargar(); }
                 else avisar('Error', d.message);
-            } catch (e: any) {
-                avisar('Error', e.message);
+            } catch {
+                avisar('No hay conexión', 'Revisa tu internet e inténtalo de nuevo.');
             } finally { setCargando(false); }
         });
     };
 
-    const colorDificultad: Record<string, { bg: string; txt: string }> = {
-        baja: { bg: '#DCFCE7', txt: '#15803D' },
-        media: { bg: '#FEF3C7', txt: '#B45309' },
-        alta: { bg: '#FEE2E2', txt: '#B91C1C' },
+    // ── Badges ────────────────────────────────────────────────────────────────
+    // La dificultad va escrita («Dificultad: baja»); el color no es la única señal
+    const colorDificultad: Record<string, { fondo: string; texto: string }> = {
+        baja: { fondo: p.exitoSuave, texto: p.exitoTexto },
+        media: { fondo: p.aviso, texto: p.avisoTexto },
+        alta: { fondo: p.peligroSuave, texto: p.peligroTexto },
     };
 
     // ═════════════════════════════════════════════════════════════════════════
@@ -472,390 +508,325 @@ export default function AdminScreen() {
     // ═════════════════════════════════════════════════════════════════════════
     return (
         <SafeAreaView style={s.safe}>
-            <StatusBar barStyle="light-content" backgroundColor="#0B132B" />
+            <StatusBar barStyle={p.esOscuro ? 'light-content' : 'dark-content'} backgroundColor={p.fondo} />
 
-            {/* ── Encabezado Hero con Gradiente ── */}
-            <LinearGradient
-                colors={['#0B132B', '#132247', '#1E3A8A']}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 1 }}
-                style={s.header}
-            >
-                <View style={s.headerTopRow}>
-                    <View>
-                        <View style={s.badgeSuperAdmin}>
-                            <View style={s.dotOnline} />
-                            <Text style={s.badgeSuperAdminTxt}>PANEL DE CONTROL</Text>
-                        </View>
-                        <Text style={s.headerTitulo}>Administración</Text>
-                        <Text style={s.headerSub}>Gestión de catálogo y usuarios VitalApp</Text>
-                    </View>
-                    <TouchableOpacity
-                        style={s.btnCerrar}
-                        activeOpacity={0.8}
-                        onPress={async () => {
-                            await Promise.all([
-                                AsyncStorage.removeItem('userId'),
-                                AsyncStorage.removeItem('userName'),
-                                AsyncStorage.removeItem('userEmail'),
-                                AsyncStorage.removeItem('userAge'),
-                                AsyncStorage.removeItem('userRol'),
-                                AsyncStorage.removeItem('userWeight'),
-                                AsyncStorage.removeItem('jwtToken'),
-                                AsyncStorage.removeItem('csrfToken')
-                            ]);
-                            router.replace('/login');
-                        }}
-                    >
-                        <Ionicons name="log-out-outline" size={18} color="#FCA5A5" />
-                        <Text style={s.btnCerrarTxt}>Salir</Text>
-                    </TouchableOpacity>
+            {/* ── Header ── */}
+            <View style={s.header}>
+                <View>
+                    <Text style={s.headerSub}>Panel de control</Text>
+                    <Text style={s.headerTitulo}>Administrador</Text>
                 </View>
-
-                {/* ── Mini-tarjetas de Métricas (KPIs) ── */}
-                <View style={s.kpiRow}>
-                    <View style={s.kpiCard}>
-                        <View style={s.kpiIconWrap}>
-                            <Ionicons name="barbell-outline" size={18} color="#60A5FA" />
-                        </View>
-                        <Text style={s.kpiNumero}>{videos.length}</Text>
-                        <Text style={s.kpiLabel}>Ejercicios</Text>
-                        <Text style={s.kpiSub}>{videos.length - porRevisar} listos</Text>
-                    </View>
-
-                    <View style={s.kpiCard}>
-                        <View style={s.kpiIconWrap}>
-                            <Ionicons name="list-outline" size={18} color="#34D399" />
-                        </View>
-                        <Text style={s.kpiNumero}>{rutinas.length}</Text>
-                        <Text style={s.kpiLabel}>Rutinas</Text>
-                        <Text style={s.kpiSub}>{rutinas.filter(r => r.activo).length} activas</Text>
-                    </View>
-
-                    <View style={s.kpiCard}>
-                        <View style={s.kpiIconWrap}>
-                            <Ionicons name="people-outline" size={18} color="#A78BFA" />
-                        </View>
-                        <Text style={s.kpiNumero}>{usuarios.length}</Text>
-                        <Text style={s.kpiLabel}>Usuarios</Text>
-                        <Text style={s.kpiSub}>{usuarios.filter(u => u.cuenta_activa).length} activos</Text>
-                    </View>
-                </View>
-            </LinearGradient>
-
-            {/* ── Tabs Segmented Control Flotante ── */}
-            <View style={s.tabsWrap}>
-                <View style={s.tabs}>
-                    {([
-                        { key: 'videos', label: 'Ejercicios', icon: 'play-circle-outline' },
-                        { key: 'rutinas', label: 'Rutinas', icon: 'list-outline' },
-                        { key: 'usuarios', label: 'Usuarios', icon: 'people-outline' },
-                    ] as { key: Seccion; label: string; icon: any }[]).map(t => {
-                        const activo = seccion === t.key;
-                        return (
-                            <TouchableOpacity
-                                key={t.key}
-                                style={[s.tab, activo && s.tabActivo]}
-                                onPress={() => setSeccion(t.key)}
-                                activeOpacity={0.8}
-                            >
-                                <Ionicons
-                                    name={t.icon}
-                                    size={18}
-                                    color={activo ? '#FFFFFF' : '#64748B'}
-                                />
-                                <Text style={[s.tabTxt, activo && s.tabTxtActivo]}>
-                                    {t.label}
-                                </Text>
-                            </TouchableOpacity>
-                        );
+                <TouchableOpacity
+                    style={s.btnCerrar}
+                    accessibilityRole="button"
+                    accessibilityHint="Te pedirá confirmar antes de salir"
+                    onPress={() => confirmar('¿Cerrar sesión?', 'Para volver a entrar necesitarás tu correo y tu contraseña.', 'Sí, cerrar sesión', async () => {
+                        await borrarSesion();
+                        router.replace('/login');
                     })}
-                </View>
+                >
+                    <Ionicons name="log-out-outline" size={icono.normal} color={p.acentoTexto} />
+                    <Text style={s.btnCerrarTxt}>Cerrar sesión</Text>
+                </TouchableOpacity>
             </View>
 
-            {/* ── Barra de Acción / Agregar ── */}
-            {seccion !== 'usuarios' && (
-                <View style={s.accionBarra}>
-                    <TouchableOpacity
-                        style={s.btnAgregar}
-                        onPress={seccion === 'rutinas' ? abrirNuevaRutina : abrirNuevoVideo}
-                        activeOpacity={0.85}
+            {/* ── Resumen del catálogo (cifras de ejercicios, rutinas y usuarios) ── */}
+            <View style={[s.zonaSuperior, s.resumen]}>
+                {([
+                    { icono: 'barbell-outline', cifra: videos.length, titulo: 'Ejercicios', detalle: `${videos.length - porRevisar} listos` },
+                    { icono: 'list-outline', cifra: rutinas.length, titulo: 'Rutinas', detalle: `${rutinas.filter(r => r.activo).length} activas` },
+                    { icono: 'people-outline', cifra: usuarios.length, titulo: 'Usuarios', detalle: `${usuarios.filter(u => u.cuenta_activa).length} activos` },
+                ] as { icono: any; cifra: number; titulo: string; detalle: string }[]).map(k => (
+                    <View
+                        key={k.titulo}
+                        style={s.resumenTarjeta}
+                        accessible
+                        accessibilityLabel={`${k.cifra} ${k.titulo}, ${k.detalle}`}
                     >
-                        <LinearGradient
-                            colors={['#2563EB', '#1D4ED8']}
-                            start={{ x: 0, y: 0 }}
-                            end={{ x: 1, y: 1 }}
-                            style={s.btnAgregarGradiente}
-                        >
-                            <Ionicons name="add" size={20} color="#fff" />
-                            <Text style={s.btnAgregarTxt}>
-                                {seccion === 'rutinas' ? 'Nueva Rutina' : 'Nuevo Ejercicio'}
-                            </Text>
-                        </LinearGradient>
+                        <Ionicons name={k.icono} size={icono.normal} color={p.acentoTexto} />
+                        <Text style={s.resumenCifra}>{k.cifra}</Text>
+                        <Text style={s.resumenTitulo}>{k.titulo}</Text>
+                        <Text style={s.metaTxt}>{k.detalle}</Text>
+                    </View>
+                ))}
+            </View>
+
+            {/* ── Tabs de sección ── */}
+            <View style={s.tabs}>
+                {([
+                    { key: 'videos', label: 'Ejercicios', icon: 'play-circle-outline' },
+                    { key: 'rutinas', label: 'Rutinas', icon: 'list-outline' },
+                    { key: 'usuarios', label: 'Usuarios', icon: 'people-outline' },
+                ] as { key: Seccion; label: string; icon: any }[]).map(t => (
+                    <TouchableOpacity
+                        key={t.key}
+                        style={[s.tab, seccion === t.key && s.tabActivo]}
+                        onPress={() => setSeccion(t.key)}
+                        accessibilityRole="tab"
+                        accessibilityState={{ selected: seccion === t.key }}
+                    >
+                        <Ionicons
+                            name={t.icon}
+                            size={icono.normal}
+                            color={seccion === t.key ? p.textoSobreAcentoSuave : p.textoSecundario}
+                        />
+                        <Text style={[s.tabTxt, seccion === t.key && s.tabTxtActivo]}>
+                            {t.label}
+                        </Text>
                     </TouchableOpacity>
+                ))}
+            </View>
+
+            {/* ── Botón agregar (no en usuarios) ── */}
+            {seccion !== 'usuarios' && (
+                <View style={s.zonaSuperior}>
+                <TouchableOpacity
+                    accessibilityRole="button"
+                    style={s.btnAgregar}
+                    onPress={seccion === 'rutinas' ? abrirNuevaRutina : abrirNuevoVideo}
+                >
+                    <Ionicons name="add-circle" size={icono.normal} color={p.sobreAcento} />
+                    <Text style={s.btnAgregarTxt}>
+                        {seccion === 'rutinas' ? 'Nueva rutina' : 'Nuevo ejercicio'}
+                    </Text>
+                </TouchableOpacity>
                 </View>
             )}
 
-            {/* ── Filtro de Ejercicios ── */}
+            {/* ── Filtro de ejercicios: los borradores importados se revisan aquí ── */}
             {seccion === 'videos' && (
-                <View style={s.filtros}>
+                <View style={[s.zonaSuperior, s.filtros]}>
                     {([
                         ['todos', `Todos (${videos.length})`],
                         ['revisar', `Por revisar (${porRevisar})`],
                         ['publicados', `Publicados (${videos.length - porRevisar})`],
-                    ] as [FiltroVideos, string][]).map(([clave, texto]) => {
-                        const activo = filtroVideos === clave;
-                        return (
-                            <TouchableOpacity
-                                key={clave}
-                                style={[s.chipFiltro, activo && s.chipFiltroActivo]}
-                                onPress={() => setFiltroVideos(clave)}
-                                activeOpacity={0.7}
-                            >
-                                <Text style={[s.chipFiltroTxt, activo && s.chipFiltroTxtActivo]}>
-                                    {texto}
-                                </Text>
-                            </TouchableOpacity>
-                        );
-                    })}
+                    ] as [FiltroVideos, string][]).map(([clave, texto]) => (
+                        <TouchableOpacity key={clave} style={[s.chip, filtroVideos === clave && s.chipActivo]} onPress={() => setFiltroVideos(clave)} accessibilityRole="radio" accessibilityState={{ checked: filtroVideos === clave }}>
+                            {filtroVideos === clave && <Ionicons name="checkmark" size={icono.normal} color={p.sobreAcento} />}
+                            <Text style={[s.chipTxt, filtroVideos === clave && s.chipTxtActivo]}>{texto}</Text>
+                        </TouchableOpacity>
+                    ))}
                 </View>
             )}
 
-            {/* ── Lista Principal ── */}
-            {cargando && !refreshing ? (
-                <View style={s.centerLoading}>
-                    <ActivityIndicator size="large" color="#2563EB" />
-                    <Text style={s.loadingTxt}>Cargando información...</Text>
-                </View>
-            ) : (
-                <ScrollView
-                    style={{ flex: 1, width: '100%' }}
-                    contentContainerStyle={[s.lista, { flexGrow: 1, paddingBottom: 130 }]}
-                    showsVerticalScrollIndicator={true}
-                    bounces={true}
-                    overScrollMode="always"
-                    keyboardShouldPersistTaps="handled"
-                    refreshControl={
-                        <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); cargar(); }} colors={['#2563EB']} />
-                    }
-                >
-                    {/* ─── VIDEOS / EJERCICIOS ─── */}
-                    {seccion === 'videos' && videosFiltrados.map(v => {
-                        const diff = colorDificultad[v.dificultad] || { bg: '#E2E8F0', txt: '#475569' };
-                        const publicado = estaPublicado(v);
-                        return (
+            {/* ── Lista principal ── */}
+            {cargando && !refreshing
+                ? (
+                    <View style={s.cargandoZona} accessible accessibilityLabel="Cargando información">
+                        <ActivityIndicator size="large" color={p.acentoTexto} />
+                        <Text style={s.metaTxt}>Cargando información...</Text>
+                    </View>
+                )
+                : (
+                    <ScrollView
+                        style={{ flex: 1, width: '100%' }}
+                        contentContainerStyle={[s.lista, { flexGrow: 1 }]}
+                        showsVerticalScrollIndicator
+                        bounces
+                        overScrollMode="always"
+                        keyboardShouldPersistTaps="handled"
+                        refreshControl={
+                            <RefreshControl refreshing={refreshing} onRefresh={() => { setRefreshing(true); cargar(); }} colors={[p.acento]} tintColor={p.acento} />
+                        }
+                    >
+                        {/* ─── VIDEOS ─── */}
+                        {seccion === 'videos' && videosFiltrados.map(v => (
                             <View key={v.id_video} style={s.tarjeta}>
                                 <View style={s.tarjetaTop}>
                                     <View style={{ flex: 1 }}>
-                                        <Text style={s.tarjetaTitulo} numberOfLines={1}>{v.nombre_video}</Text>
+                                        <Text style={s.tarjetaTitulo} accessibilityRole="header">{v.nombre_video}</Text>
                                         <Text style={s.tarjetaSub}>{v.categoria}{v.subcategoria ? ` · ${v.subcategoria}` : ''}</Text>
                                     </View>
-                                    <View style={[s.badgeDificultad, { backgroundColor: diff.bg }]}>
-                                        <Text style={[s.badgeDificultadTxt, { color: diff.txt }]}>
-                                            {v.dificultad.toUpperCase()}
+                                    <View style={[s.badge, { backgroundColor: colorDificultad[v.dificultad]?.fondo ?? p.fondoTerciario }]}>
+                                        <Text style={[s.badgeTxt, { color: colorDificultad[v.dificultad]?.texto ?? p.texto }]}>
+                                            Dificultad: {v.dificultad}
                                         </Text>
                                     </View>
                                 </View>
-
-                                <View style={s.tarjetaMetaRow}>
-                                    <View style={s.metaPill}>
-                                        <Ionicons name="time-outline" size={14} color="#64748B" />
-                                        <Text style={s.metaPillTxt}>{v.duracion_min} min</Text>
+                                <View style={s.tarjetaMeta}>
+                                    <View style={s.metaItem}>
+                                        <Ionicons name="time-outline" size={icono.normal} color={p.textoSecundario} />
+                                        <Text style={s.metaTxt}>{v.duracion_min} min</Text>
                                     </View>
-                                    <View style={s.metaPill}>
-                                        <Ionicons name="flame-outline" size={14} color="#64748B" />
-                                        <Text style={s.metaPillTxt}>{v.calorias_estimadas ?? '—'} kcal</Text>
+                                    <View style={s.metaItem}>
+                                        <Ionicons name="flame-outline" size={icono.normal} color={p.textoSecundario} />
+                                        <Text style={s.metaTxt}>{v.calorias_estimadas ?? '—'} kcal</Text>
                                     </View>
-                                    <View style={s.metaPill}>
-                                        <Ionicons name="speedometer-outline" size={14} color="#64748B" />
-                                        <Text style={s.metaPillTxt}>Nivel {v.nivel_funcional ?? 1}</Text>
+                                    <View style={s.metaItem}>
+                                        <Ionicons name="person-outline" size={icono.normal} color={p.textoSecundario} />
+                                        <Text style={s.metaTxt}>{v.edad_minima}–{v.edad_maxima} años</Text>
                                     </View>
-                                    <View style={[s.metaPillEstado, publicado ? s.pillPublicado : s.pillBorrador]}>
+                                    <View style={s.metaItem}>
+                                        <Ionicons name="stats-chart-outline" size={icono.normal} color={p.textoSecundario} />
+                                        <Text style={s.metaTxt}>Nivel {v.nivel_funcional ?? 1}</Text>
+                                    </View>
+                                    <View style={[s.metaItem, { marginLeft: 'auto' }]}>
                                         <Ionicons
-                                            name={publicado ? 'checkmark-circle' : 'alert-circle'}
-                                            size={13}
-                                            color={publicado ? '#16A34A' : '#D97706'}
+                                            name={estaPublicado(v) ? 'checkmark-circle' : 'alert-circle'}
+                                            size={icono.normal}
+                                            color={estaPublicado(v) ? p.exitoTexto : p.avisoTexto}
                                         />
-                                        <Text style={[s.metaPillEstadoTxt, { color: publicado ? '#15803D' : '#B45309' }]}>
-                                            {publicado ? 'Publicado' : 'Borrador'}
+                                        <Text style={[s.metaTxt, { color: estaPublicado(v) ? p.exitoTexto : p.avisoTexto }]}>
+                                            {estaPublicado(v) ? 'Publicado' : !(v.fuente_documental || '').trim() ? 'Borrador · falta fuente' : 'Borrador'}
                                         </Text>
                                     </View>
                                 </View>
-
                                 {v.fuente_documental ? (
-                                    <View style={s.fuenteWrap}>
-                                        <Ionicons name="bookmark-outline" size={13} color="#2563EB" />
-                                        <Text style={s.fuenteTxt} numberOfLines={1}>Fuente: {v.fuente_documental}</Text>
-                                    </View>
+                                    <Text style={s.fuenteTxt}>Fuente: {v.fuente_documental}</Text>
                                 ) : null}
-
                                 <View style={s.tarjetaAcciones}>
                                     {v.link_video ? (
-                                        <TouchableOpacity style={s.btnAccionVideo} onPress={() => abrirLink(v.link_video)} activeOpacity={0.7}>
-                                            <Ionicons name="logo-youtube" size={16} color="#DC2626" />
-                                            <Text style={s.btnAccionVideoTxt}>Ver video</Text>
+                                        <TouchableOpacity style={s.btnEditar} onPress={() => abrirLink(v.link_video)}>
+                                            <Ionicons name="logo-youtube" size={icono.normal} color={p.acentoTexto} />
+                                            <Text style={[s.btnEditarTxt, { color: p.acentoTexto }]}>Ver video</Text>
                                         </TouchableOpacity>
                                     ) : null}
-                                    <TouchableOpacity style={s.btnAccionEditar} onPress={() => abrirEditarVideo(v)} activeOpacity={0.7}>
-                                        <Ionicons name="pencil-outline" size={16} color="#2563EB" />
-                                        <Text style={s.btnAccionEditarTxt}>Editar</Text>
+                                    <TouchableOpacity style={s.btnEditar} onPress={() => abrirEditarVideo(v)}>
+                                        <Ionicons name="pencil-outline" size={icono.normal} color={p.acentoTexto} />
+                                        <Text style={s.btnEditarTxt}>Editar</Text>
                                     </TouchableOpacity>
-                                    <TouchableOpacity style={s.btnAccionEliminar} onPress={() => eliminarVideo(v)} activeOpacity={0.7}>
-                                        <Ionicons name="trash-outline" size={16} color="#EF4444" />
-                                        <Text style={s.btnAccionEliminarTxt}>Eliminar</Text>
+                                    <TouchableOpacity style={s.btnEliminar} onPress={() => eliminarVideo(v)}>
+                                        <Ionicons name="trash-outline" size={icono.normal} color={p.acentoTexto} />
+                                        <Text style={s.btnEliminarTxt}>Eliminar</Text>
                                     </TouchableOpacity>
                                 </View>
                             </View>
-                        );
-                    })}
+                        ))}
 
-                    {/* ─── RUTINAS ─── */}
-                    {seccion === 'rutinas' && (
-                        <View style={s.avisoInfoCard}>
-                            <Ionicons name="information-circle-outline" size={20} color="#2563EB" />
-                            <Text style={s.avisoInfoTxt}>
-                                Las rutinas activas se asignan a los usuarios según su nivel funcional. Solo se muestran cuando todos sus ejercicios están publicados.
+                        {/* ─── RUTINAS ─── */}
+                        {seccion === 'rutinas' && (
+                            <Text style={s.ayudaLista}>
+                                La rutina del día de cada usuario se elige entre las rutinas publicadas de su nivel.
+                                Una rutina solo se muestra si todos sus ejercicios están publicados.
                             </Text>
-                        </View>
-                    )}
-
-                    {seccion === 'rutinas' && rutinas.map(r => {
-                        const pendientes = r.ejercicios.filter(e => !estaPublicado(e)).length;
-                        return (
-                            <View key={r.id_rutina} style={s.tarjeta}>
-                                <View style={s.tarjetaTop}>
-                                    <View style={{ flex: 1 }}>
-                                        <Text style={s.tarjetaTitulo} numberOfLines={1}>{r.titulo}</Text>
-                                        <Text style={s.tarjetaSub}>{r.categoria} · Nivel {r.nivel_funcional} · {r.ejercicios.length} ejercicios</Text>
+                        )}
+                        {seccion === 'rutinas' && rutinas.map(r => {
+                            const pendientes = r.ejercicios.filter(e => !estaPublicado(e)).length;
+                            return (
+                                <View key={r.id_rutina} style={s.tarjeta}>
+                                    <View style={s.tarjetaTop}>
+                                        <View style={{ flex: 1 }}>
+                                            <Text style={s.tarjetaTitulo}>{r.titulo}</Text>
+                                            <Text style={s.tarjetaSub}>{r.categoria} · Nivel {r.nivel_funcional} · {r.ejercicios.length} ejercicios</Text>
+                                        </View>
+                                        <View style={[s.badge, { backgroundColor: r.activo ? p.exitoSuave : p.aviso }]}>
+                                            <Text style={[s.badgeTxt, { color: r.activo ? p.exitoTexto : p.avisoTexto }]}>
+                                                {r.activo ? 'Publicada' : 'Borrador'}
+                                            </Text>
+                                        </View>
                                     </View>
-                                    <View style={[s.badgeDificultad, { backgroundColor: r.activo ? '#DCFCE7' : '#FEF3C7' }]}>
-                                        <Text style={[s.badgeDificultadTxt, { color: r.activo ? '#15803D' : '#B45309' }]}>
-                                            {r.activo ? 'PUBLICADA' : 'BORRADOR'}
-                                        </Text>
-                                    </View>
-                                </View>
-
-                                <View style={s.rutinaListaEjercicios}>
                                     {r.ejercicios.map((e, i) => (
                                         <View key={`${e.id_video}-${i}`} style={s.filaEjercicio}>
                                             <Ionicons
                                                 name={estaPublicado(e) ? 'checkmark-circle' : 'alert-circle'}
-                                                size={15}
-                                                color={estaPublicado(e) ? '#10B981' : '#D97706'}
+                                                size={icono.normal}
+                                                color={estaPublicado(e) ? p.exitoTexto : p.avisoTexto}
                                             />
-                                            <Text style={s.filaEjercicioTxt} numberOfLines={1}>{i + 1}. {e.nombre_video}</Text>
+                                            <Text style={s.filaEjercicioTxt}>{i + 1}. {e.nombre_video}</Text>
                                         </View>
                                     ))}
+                                    {pendientes > 0 && (
+                                        <Text style={s.avisoPendientes}>
+                                            {pendientes} ejercicio(s) por revisar: publícalos en «Ejercicios» para poder activar esta rutina.
+                                        </Text>
+                                    )}
+                                    <View style={s.tarjetaAcciones}>
+                                        <TouchableOpacity style={s.btnEditar} onPress={() => abrirEditarRutina(r)}>
+                                            <Ionicons name="pencil-outline" size={icono.normal} color={p.acentoTexto} />
+                                            <Text style={s.btnEditarTxt}>Editar</Text>
+                                        </TouchableOpacity>
+                                        <TouchableOpacity style={s.btnEliminar} onPress={() => eliminarRutina(r)}>
+                                            <Ionicons name="trash-outline" size={icono.normal} color={p.acentoTexto} />
+                                            <Text style={s.btnEliminarTxt}>Eliminar</Text>
+                                        </TouchableOpacity>
+                                    </View>
                                 </View>
+                            );
+                        })}
+                        {seccion === 'rutinas' && rutinas.length === 0 && !cargando && (
+                            <View style={s.emptyState}>
+                                <Ionicons name="list-outline" size={48} color={p.textoSecundario} />
+                                <Text style={s.emptyTxt}>No hay rutinas registradas</Text>
+                            </View>
+                        )}
 
-                                {pendientes > 0 && (
-                                    <View style={s.avisoAlertaRutina}>
-                                        <Ionicons name="warning-outline" size={15} color="#D97706" />
-                                        <Text style={s.avisoAlertaRutinaTxt}>
-                                            {pendientes} ejercicio(s) pendientes de revisión.
+                        {/* ─── USUARIOS ─── */}
+                        {seccion === 'usuarios' && usuarios.map(u => (
+                            <View key={u.id_usuario} style={s.tarjeta}>
+                                <View style={s.tarjetaTop}>
+                                    <View style={s.avatar}>
+                                        <Text style={s.avatarTxt}>{u.nombre.charAt(0).toUpperCase()}</Text>
+                                    </View>
+                                    <View style={{ flex: 1, marginLeft: 12 }}>
+                                        <Text style={s.tarjetaTitulo}>{u.nombre}</Text>
+                                        <Text style={s.tarjetaSub}>{u.email}</Text>
+                                    </View>
+                                    <View style={[s.badge, {
+                                        backgroundColor: p.fondoTerciario
+                                    }]}>
+                                        <Text style={[s.badgeTxt, {
+                                            color: p.acentoTexto
+                                        }]}>{u.rol}</Text>
+                                    </View>
+                                </View>
+                                <View style={s.tarjetaMeta}>
+                                    <View style={s.metaItem}>
+                                        <Ionicons name="calendar-outline" size={icono.normal} color={p.textoSecundario} />
+                                        <Text style={s.metaTxt}>{u.edad ?? '?'} años</Text>
+                                    </View>
+                                    <View style={s.metaItem}>
+                                        <Ionicons name="barbell-outline" size={icono.normal} color={p.textoSecundario} />
+                                        <Text style={s.metaTxt}>{u.peso} kg</Text>
+                                    </View>
+                                    <View style={s.metaItem}>
+                                        <Ionicons name="fitness-outline" size={icono.normal} color={p.textoSecundario} />
+                                        <Text style={s.metaTxt}>{u.nivel_actividad}</Text>
+                                    </View>
+                                    <View style={[s.metaItem, { marginLeft: 'auto' }]}>
+                                        <Ionicons
+                                            name={u.cuenta_activa ? 'checkmark-circle' : 'close-circle'}
+                                            size={icono.normal}
+                                            color={u.cuenta_activa ? p.exitoTexto : p.peligroTexto}
+                                        />
+                                        <Text style={[s.metaTxt, { color: u.cuenta_activa ? p.exitoTexto : p.peligroTexto }]}>
+                                            {u.cuenta_activa ? 'Activo' : 'Inactivo'}
                                         </Text>
                                     </View>
-                                )}
-
-                                <View style={s.tarjetaAcciones}>
-                                    <TouchableOpacity style={s.btnAccionEditar} onPress={() => abrirEditarRutina(r)} activeOpacity={0.7}>
-                                        <Ionicons name="pencil-outline" size={16} color="#2563EB" />
-                                        <Text style={s.btnAccionEditarTxt}>Editar</Text>
-                                    </TouchableOpacity>
-                                    <TouchableOpacity style={s.btnAccionEliminar} onPress={() => eliminarRutina(r)} activeOpacity={0.7}>
-                                        <Ionicons name="trash-outline" size={16} color="#EF4444" />
-                                        <Text style={s.btnAccionEliminarTxt}>Eliminar</Text>
-                                    </TouchableOpacity>
                                 </View>
-                            </View>
-                        );
-                    })}
-
-                    {/* ─── USUARIOS ─── */}
-                    {seccion === 'usuarios' && usuarios.map(u => (
-                        <View key={u.id_usuario} style={s.tarjeta}>
-                            <View style={s.tarjetaTop}>
-                                <View style={s.avatar}>
-                                    <Text style={s.avatarTxt}>{u.nombre.charAt(0).toUpperCase()}</Text>
-                                </View>
-                                <View style={{ flex: 1, marginLeft: 12 }}>
-                                    <Text style={s.tarjetaTitulo}>{u.nombre}</Text>
-                                    <Text style={s.tarjetaSub}>{u.email}</Text>
-                                </View>
-                                <View style={[s.badgeDificultad, {
-                                    backgroundColor: u.rol === 'admin' ? '#F3E8FF' : '#EFF6FF'
-                                }]}>
-                                    <Text style={[s.badgeDificultadTxt, {
-                                        color: u.rol === 'admin' ? '#7C3AED' : '#2563EB'
-                                    }]}>{u.rol.toUpperCase()}</Text>
-                                </View>
-                            </View>
-
-                            <View style={s.tarjetaMetaRow}>
-                                <View style={s.metaPill}>
-                                    <Ionicons name="calendar-outline" size={14} color="#64748B" />
-                                    <Text style={s.metaPillTxt}>{u.edad ?? '?'} años</Text>
-                                </View>
-                                <View style={s.metaPill}>
-                                    <Ionicons name="fitness-outline" size={14} color="#64748B" />
-                                    <Text style={s.metaPillTxt}>{u.peso ? `${u.peso} kg` : 'Sin peso'}</Text>
-                                </View>
-                                <View style={s.metaPill}>
-                                    <Ionicons name="body-outline" size={14} color="#64748B" />
-                                    <Text style={s.metaPillTxt}>{u.nivel_actividad}</Text>
-                                </View>
-                                <View style={[s.metaPillEstado, u.cuenta_activa ? s.pillPublicado : s.pillBorrador]}>
-                                    <Ionicons
-                                        name={u.cuenta_activa ? 'checkmark-circle' : 'close-circle'}
-                                        size={13}
-                                        color={u.cuenta_activa ? '#16A34A' : '#DC2626'}
-                                    />
-                                    <Text style={[s.metaPillEstadoTxt, { color: u.cuenta_activa ? '#15803D' : '#B91C1C' }]}>
-                                        {u.cuenta_activa ? 'Activo' : 'Inactivo'}
+                                {u.condiciones_medicas ? (
+                                    <Text style={s.condicionTxt}>
+                                         {u.condiciones_medicas}
                                     </Text>
+                                ) : null}
+                                <View style={s.tarjetaAcciones}>
+                                    <TouchableOpacity style={s.btnEditar} onPress={() => abrirEditarUsuario(u)}>
+                                        <Ionicons name="pencil-outline" size={icono.normal} color={p.acentoTexto} />
+                                        <Text style={s.btnEditarTxt}>Editar</Text>
+                                    </TouchableOpacity>
+                                    <TouchableOpacity style={s.btnEliminar} onPress={() => eliminarUsuario(u)}>
+                                        <Ionicons name="trash-outline" size={icono.normal} color={p.acentoTexto} />
+                                        <Text style={s.btnEliminarTxt}>Eliminar</Text>
+                                    </TouchableOpacity>
                                 </View>
                             </View>
+                        ))}
 
-                            {u.condiciones_medicas ? (
-                                <Text style={s.condicionTxt} numberOfLines={1}>
-                                    🩺 {u.condiciones_medicas}
-                                </Text>
-                            ) : null}
-
-                            <View style={s.tarjetaAcciones}>
-                                <TouchableOpacity style={s.btnAccionEditar} onPress={() => abrirEditarUsuario(u)} activeOpacity={0.7}>
-                                    <Ionicons name="pencil-outline" size={16} color="#2563EB" />
-                                    <Text style={s.btnAccionEditarTxt}>Editar</Text>
-                                </TouchableOpacity>
-                                <TouchableOpacity style={s.btnAccionEliminar} onPress={() => eliminarUsuario(u)} activeOpacity={0.7}>
-                                    <Ionicons name="trash-outline" size={16} color="#EF4444" />
-                                    <Text style={s.btnAccionEliminarTxt}>Eliminar</Text>
-                                </TouchableOpacity>
+                        {/* Empty state */}
+                        {seccion === 'videos' && videosFiltrados.length === 0 && !cargando && (
+                            <View style={s.emptyState}>
+                                <Ionicons name="barbell-outline" size={48} color={p.textoSecundario} />
+                                <Text style={s.emptyTxt}>{videos.length ? 'Nada en este filtro' : 'No hay ejercicios registrados'}</Text>
                             </View>
-                        </View>
-                    ))}
-
-                    {/* Empty states */}
-                    {seccion === 'videos' && videosFiltrados.length === 0 && !cargando && (
-                        <View style={s.emptyState}>
-                            <Ionicons name="barbell-outline" size={54} color="#94A3B8" />
-                            <Text style={s.emptyTxt}>{videos.length ? 'No hay ejercicios en este filtro' : 'Aún no hay ejercicios registrados'}</Text>
-                        </View>
-                    )}
-                    {seccion === 'rutinas' && rutinas.length === 0 && !cargando && (
-                        <View style={s.emptyState}>
-                            <Ionicons name="list-outline" size={54} color="#94A3B8" />
-                            <Text style={s.emptyTxt}>No hay rutinas registradas</Text>
-                        </View>
-                    )}
-                    {seccion === 'usuarios' && usuarios.length === 0 && !cargando && (
-                        <View style={s.emptyState}>
-                            <Ionicons name="people-outline" size={54} color="#94A3B8" />
-                            <Text style={s.emptyTxt}>No hay usuarios registrados</Text>
-                        </View>
-                    )}
-                </ScrollView>
-            )}
+                        )}
+                        {seccion === 'usuarios' && usuarios.length === 0 && !cargando && (
+                            <View style={s.emptyState}>
+                                <Ionicons name="people-outline" size={48} color={p.textoSecundario} />
+                                <Text style={s.emptyTxt}>No hay usuarios registrados</Text>
+                            </View>
+                        )}
+                    </ScrollView>
+                )
+            }
 
             {/* ══════════════════════════════════════════════════
                 MODAL — EJERCICIO
@@ -868,10 +839,8 @@ export default function AdminScreen() {
                 cargando={cargando}
             >
                 <Campo label="Nombre del ejercicio *" value={fVideo.nombre_video}
-                    placeholder="Ej. Flexión de rodilla sentado"
                     onChangeText={t => setFVideo(p => ({ ...p, nombre_video: t }))} />
                 <Campo label="Descripción" value={fVideo.descripcion} multiline
-                    placeholder="Describe los beneficios e instrucciones básicas"
                     onChangeText={t => setFVideo(p => ({ ...p, descripcion: t }))} />
                 <Selector
                     label="Categoría *"
@@ -880,7 +849,6 @@ export default function AdminScreen() {
                     onSelect={v => setFVideo(p => ({ ...p, categoria: v }))}
                 />
                 <Campo label="Subcategoría" value={fVideo.subcategoria}
-                    placeholder="Ej. Piernas, Brazos, Postura"
                     onChangeText={t => setFVideo(p => ({ ...p, subcategoria: t }))} />
                 <Selector
                     label="Dificultad"
@@ -891,7 +859,7 @@ export default function AdminScreen() {
                 <Campo label="Duración (minutos) *" value={fVideo.duracion_min.toString()}
                     keyboardType="numeric"
                     onChangeText={t => setFVideo(p => ({ ...p, duracion_min: parseInt(t) || 0 }))} />
-                <Campo label="Link del video (YouTube)" value={fVideo.link_video}
+                <Campo label="Link del video (YouTube) (Opcional)" value={fVideo.link_video}
                     placeholder="https://www.youtube.com/watch?v=..."
                     onChangeText={t => setFVideo(p => ({ ...p, link_video: t }))} />
                 <Campo label="URL miniatura" value={fVideo.url_miniatura}
@@ -899,40 +867,41 @@ export default function AdminScreen() {
                     onChangeText={t => setFVideo(p => ({ ...p, url_miniatura: t }))} />
                 <Campo label="Calorías estimadas" value={fVideo.calorias_estimadas?.toString() ?? ''}
                     keyboardType="numeric"
-                    placeholder="Ej. 45"
                     onChangeText={t => setFVideo(p => ({ ...p, calorias_estimadas: parseInt(t) || 0 }))} />
-                <Campo label="Edad mínima recomendada" value={fVideo.edad_minima.toString()}
+                <Campo label="Edad mínima" value={fVideo.edad_minima.toString()}
                     keyboardType="numeric"
                     onChangeText={t => setFVideo(p => ({ ...p, edad_minima: parseInt(t) || 60 }))} />
-                <Campo label="Edad máxima recomendada" value={fVideo.edad_maxima.toString()}
+                <Campo label="Edad máxima" value={fVideo.edad_maxima.toString()}
                     keyboardType="numeric"
                     onChangeText={t => setFVideo(p => ({ ...p, edad_maxima: parseInt(t) || 100 }))} />
                 <Campo label="Peso máximo recomendado (kg)" value={fVideo.peso_maximo_recomendado?.toString() ?? ''}
                     keyboardType="numeric"
-                    placeholder="Ej. 110 (opcional)"
                     onChangeText={t => setFVideo(p => ({ ...p, peso_maximo_recomendado: parseFloat(t) || 0 }))} />
                 <Selector
-                    label="Nivel funcional mínimo (1: Suave · 2: Moderado · 3: Activo)"
+                    label="Nivel funcional mínimo (1 suave · 2 moderado · 3 activo)"
                     opciones={['1', '2', '3']}
                     valor={(fVideo.nivel_funcional ?? 1).toString()}
                     onSelect={v => setFVideo(p => ({ ...p, nivel_funcional: parseInt(v) }))}
                 />
                 <Campo label="Contraindicaciones (cuándo NO hacerlo)" value={fVideo.contraindicaciones ?? ''} multiline
-                    placeholder="Ej. Dolor agudo en rodilla, mareos al estar de pie"
+                    placeholder="Ej. dolor agudo de rodilla, mareos al estar de pie"
                     onChangeText={t => setFVideo(p => ({ ...p, contraindicaciones: t }))} />
                 <Campo label="Fuente documental * (obligatoria para publicar)" value={fVideo.fuente_documental ?? ''}
-                    placeholder="Ej. OMS 2020; Programa Vivifrail; Guía Otago"
+                    placeholder="Ej. OMS 2020; Programa Vivifrail; Programa Otago"
                     onChangeText={t => setFVideo(p => ({ ...p, fuente_documental: t }))} />
                 <Selector
-                    label="Estado de publicación"
+                    label="Estado"
                     opciones={['Publicado', 'Borrador']}
                     valor={fVideo.activo ? 'Publicado' : 'Borrador'}
                     onSelect={v => setFVideo(p => ({ ...p, activo: v === 'Publicado' ? 1 : 0 }))}
                 />
+                <Text style={s.ayuda}>
+                    Publicado: lo ven los usuarios (requiere fuente documental). Borrador: queda guardado pero oculto.
+                </Text>
                 {fVideo.link_video ? (
-                    <TouchableOpacity style={s.btnVerVideo} onPress={() => abrirLink(fVideo.link_video)} activeOpacity={0.8}>
-                        <Ionicons name="logo-youtube" size={18} color="#DC2626" />
-                        <Text style={s.btnVerVideoTxt}>Probar video en YouTube</Text>
+                    <TouchableOpacity style={s.btnVerVideo} onPress={() => abrirLink(fVideo.link_video)}>
+                        <Ionicons name="logo-youtube" size={icono.normal} color={p.acentoTexto} />
+                        <Text style={s.btnVerVideoTxt}>Revisar el video en YouTube</Text>
                     </TouchableOpacity>
                 ) : null}
             </ModalForm>
@@ -947,81 +916,82 @@ export default function AdminScreen() {
                 onGuardar={guardarRutina}
                 cargando={cargando}
             >
-                <Campo label="Título de la rutina *" value={fRutina.titulo}
-                    placeholder="Ej. Movilidad y equilibrio matutino"
+                <Campo label="Título *" value={fRutina.titulo}
+                    placeholder="Ej. Movilidad y equilibrio"
                     onChangeText={t => setFRutina(p => ({ ...p, titulo: t }))} />
                 <Campo label="Descripción" value={fRutina.descripcion} multiline
-                    placeholder="Explica el objetivo de esta rutina"
                     onChangeText={t => setFRutina(p => ({ ...p, descripcion: t }))} />
                 <Selector
-                    label="Categoría principal"
+                    label="Categoría principal (se usa para no recomendarla ante ciertas enfermedades)"
                     opciones={CATEGORIAS}
                     valor={fRutina.categoria}
                     onSelect={v => setFRutina(p => ({ ...p, categoria: v }))}
                 />
                 <Selector
-                    label="Estado de la rutina"
+                    label="Estado"
                     opciones={['Publicada', 'Borrador']}
                     valor={fRutina.activo ? 'Publicada' : 'Borrador'}
                     onSelect={v => setFRutina(p => ({ ...p, activo: v === 'Publicada' ? 1 : 0 }))}
                 />
 
-                <Text style={s.campoLabel}>
-                    Ejercicios en orden ({fRutina.ejercicios.length}) · Nivel resultante: {nivelRutinaForm}
-                </Text>
-                <Text style={s.ayuda}>El nivel de la rutina se calcula automáticamente según el ejercicio más exigente.</Text>
-
+                <Text style={s.campoLabel}>Ejercicios en orden ({fRutina.ejercicios.length}) · Nivel de la rutina: {nivelRutinaForm}</Text>
+                <Text style={s.ayuda}>El nivel se calcula solo: es el del ejercicio más exigente.</Text>
+                {fRutina.ejercicios.length === 0 && (
+                    <Text style={s.ayuda}>Aún no hay ejercicios. Agrégalos desde la lista de abajo.</Text>
+                )}
                 {fRutina.ejercicios.map((id, i) => {
                     const v = videosPorId.get(id);
                     return (
                         <View key={`${id}-${i}`} style={s.filaEditable}>
                             <Ionicons
                                 name={v && estaPublicado(v) ? 'checkmark-circle' : 'alert-circle'}
-                                size={18}
-                                color={v && estaPublicado(v) ? '#10B981' : '#D97706'}
+                                size={icono.normal}
+                                color={v && estaPublicado(v) ? p.exitoTexto : p.avisoTexto}
                             />
-                            <Text style={s.filaEditableTxt} numberOfLines={1}>
+                            <Text style={s.filaEditableTxt}>
                                 {i + 1}. {v?.nombre_video ?? `Ejercicio ${id}`}{v ? ` · N${v.nivel_funcional}` : ''}
                             </Text>
-                            <TouchableOpacity onPress={() => moverEjercicio(i, -1)} style={s.btnIcono}>
-                                <Ionicons name="arrow-up" size={17} color="#2563EB" />
+                            <TouchableOpacity onPress={() => moverEjercicio(i, -1)} style={s.btnIcono} accessibilityLabel="Subir">
+                                <Ionicons name="arrow-up" size={icono.normal} color={p.acentoTexto} />
                             </TouchableOpacity>
-                            <TouchableOpacity onPress={() => moverEjercicio(i, 1)} style={s.btnIcono}>
-                                <Ionicons name="arrow-down" size={17} color="#2563EB" />
+                            <TouchableOpacity onPress={() => moverEjercicio(i, 1)} style={s.btnIcono} accessibilityLabel="Bajar">
+                                <Ionicons name="arrow-down" size={icono.normal} color={p.acentoTexto} />
                             </TouchableOpacity>
                             <TouchableOpacity
                                 onPress={() => setFRutina(p => ({ ...p, ejercicios: p.ejercicios.filter((_, j) => j !== i) }))}
-                                style={s.btnIconoQuitar}
+                                style={s.btnIcono} accessibilityLabel="Quitar"
                             >
-                                <Ionicons name="close" size={17} color="#EF4444" />
+                                <Ionicons name="close" size={icono.normal} color={p.acentoTexto} />
                             </TouchableOpacity>
                         </View>
                     );
                 })}
 
-                <Text style={[s.campoLabel, { marginTop: 18 }]}>Agregar ejercicios del catálogo</Text>
+                <Text style={[s.campoLabel, { marginTop: 16 }]}>Agregar ejercicios del catálogo</Text>
                 <TextInput
                     style={s.campoInput}
                     value={buscarEjercicio}
                     onChangeText={setBuscarEjercicio}
                     placeholder="Buscar por nombre o categoría..."
-                    placeholderTextColor="#94A3B8"
+                    placeholderTextColor={p.textoSecundario}
                 />
-                <View style={{ marginTop: 8, marginBottom: 14 }}>
-                    {candidatosRutina.slice(0, 25).map(v => (
+                <View style={{ marginTop: 8, marginBottom: 12 }}>
+                    {candidatosRutina.slice(0, 30).map(v => (
                         <TouchableOpacity
                             key={v.id_video}
                             style={s.filaCandidato}
                             onPress={() => setFRutina(p => ({ ...p, ejercicios: [...p.ejercicios, v.id_video] }))}
-                            activeOpacity={0.7}
                         >
-                            <Ionicons name="add-circle" size={20} color="#2563EB" />
-                            <Text style={s.filaEditableTxt} numberOfLines={1}>
+                            <Ionicons name="add-circle-outline" size={icono.normal} color={p.acentoTexto} />
+                            <Text style={s.filaEditableTxt}>
                                 {v.nombre_video} · {v.categoria} · N{v.nivel_funcional}
                             </Text>
                             {!estaPublicado(v) && <Text style={s.etiquetaBorrador}>borrador</Text>}
                         </TouchableOpacity>
                     ))}
+                    {candidatosRutina.length > 30 && (
+                        <Text style={s.ayuda}>Hay {candidatosRutina.length - 30} más: escribe en el buscador para encontrarlos.</Text>
+                    )}
                 </View>
             </ModalForm>
 
@@ -1035,7 +1005,7 @@ export default function AdminScreen() {
                 onGuardar={guardarUsuario}
                 cargando={cargando}
             >
-                <Campo label="Nombre completo *" value={fUsuario.nombre ?? ''}
+                <Campo label="Nombre *" value={fUsuario.nombre ?? ''}
                     onChangeText={t => setFUsuario(p => ({ ...p, nombre: t }))} />
                 <Campo label="Email *" value={fUsuario.email ?? ''}
                     keyboardType="email-address"
@@ -1056,13 +1026,13 @@ export default function AdminScreen() {
                     keyboardType="phone-pad"
                     onChangeText={t => setFUsuario(p => ({ ...p, telefono: t }))} />
                 <Selector
-                    label="Rol de cuenta"
+                    label="Rol"
                     opciones={['usuario', 'admin']}
                     valor={fUsuario.rol ?? 'usuario'}
                     onSelect={v => setFUsuario(p => ({ ...p, rol: v as any }))}
                 />
                 <Selector
-                    label="Estado de la cuenta"
+                    label="Cuenta activa"
                     opciones={['1', '0']}
                     valor={fUsuario.cuenta_activa?.toString() ?? '1'}
                     onSelect={v => setFUsuario(p => ({ ...p, cuenta_activa: parseInt(v) }))}
@@ -1074,10 +1044,8 @@ export default function AdminScreen() {
                     onSelect={v => setFUsuario(p => ({ ...p, nivel_actividad: v }))}
                 />
                 <Campo label="Condiciones médicas" value={fUsuario.condiciones_medicas ?? ''} multiline
-                    placeholder="Hipertensión, artrosis..."
                     onChangeText={t => setFUsuario(p => ({ ...p, condiciones_medicas: t }))} />
                 <Campo label="Restricciones físicas" value={fUsuario.restricciones ?? ''} multiline
-                    placeholder="Evitar saltos, dolor en hombro..."
                     onChangeText={t => setFUsuario(p => ({ ...p, restricciones: t }))} />
             </ModalForm>
         </SafeAreaView>
@@ -1085,715 +1053,156 @@ export default function AdminScreen() {
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// ESTILOS MODERNOS PREMIUM
+// ESTILOS
 // ═══════════════════════════════════════════════════════════════════════════════
 
-const s = StyleSheet.create({
-    safe: {
-        flex: 1,
-        backgroundColor: '#F8FAFC',
-    },
+// Estilos con los tokens del sistema de diseño (constants/theme.ts), uno por tema
+const crearEstilos = (p: Paleta, t: typeof tipografia) => StyleSheet.create({
+    filtros: { flexDirection: 'row', flexWrap: 'wrap', gap: tactil.separacion, marginBottom: espacio.xs },
+    fuenteTxt: { ...t.secundario, color: p.textoSecundario, marginTop: 6 },
+    ayuda: { ...t.secundario, color: p.textoSecundario, marginBottom: 10 },
+    ayudaLista: { ...t.secundario, color: p.textoSecundario, marginBottom: 12, width: '100%' },
+    btnVerVideo: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: tactil.minimo, paddingHorizontal: espacio.s, borderRadius: radio, borderWidth: 2, borderColor: p.bordeControl, backgroundColor: p.fondoSecundario, marginBottom: 12, alignSelf: 'flex-start' },
+    btnVerVideoTxt: { ...t.boton, color: p.acentoTexto },
+    filaEjercicio: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 6 },
+    filaEjercicioTxt: { ...t.secundario, color: p.texto, flexShrink: 1 },
+    avisoPendientes: { ...t.etiqueta, color: p.avisoTexto, marginTop: 8 },
+    filaEditable: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: p.borde, flexWrap: 'wrap' },
+    filaEditableTxt: { ...t.cuerpo, flex: 1, minWidth: 140, color: p.texto },
+    btnIcono: { minWidth: tactil.minimo, minHeight: tactil.minimo, alignItems: 'center', justifyContent: 'center', borderRadius: radio, borderWidth: 2, borderColor: p.bordeControl, backgroundColor: p.fondoSecundario },
+    filaCandidato: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: tactil.minimo, paddingHorizontal: espacio.s, borderRadius: radio, backgroundColor: p.fondoTerciario, marginBottom: tactil.separacion },
+    etiquetaBorrador: { ...t.etiqueta, color: p.avisoTexto, backgroundColor: p.aviso, paddingHorizontal: 8, paddingVertical: 2, borderRadius: 8 },
+    safe: { flex: 1, backgroundColor: p.fondo },
 
-    // ── Header Hero ──
+    // Encabezado con título grande
     header: {
-        paddingHorizontal: 22,
-        paddingTop: Platform.OS === 'android' ? 24 : 16,
-        paddingBottom: 24,
-        borderBottomLeftRadius: 28,
-        borderBottomRightRadius: 28,
-        ...Platform.select({
-            web: { boxShadow: '0 8px 30px rgba(11, 19, 43, 0.25)' },
-            ios: { shadowColor: '#0B132B', shadowOffset: { width: 0, height: 10 }, shadowOpacity: 0.3, shadowRadius: 15 },
-            android: { elevation: 8 },
-        }),
+        width: '100%', maxWidth: ANCHO_MAXIMO_CONTENIDO, alignSelf: 'center',
+        paddingHorizontal: espacio.s, paddingTop: espacio.s, paddingBottom: espacio.xs,
+        flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: tactil.separacion,
     },
-    headerTopRow: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'flex-start',
-        marginBottom: 20,
-    },
-    badgeSuperAdmin: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        backgroundColor: 'rgba(59, 130, 246, 0.15)',
-        borderWidth: 1,
-        borderColor: 'rgba(59, 130, 246, 0.35)',
-        paddingHorizontal: 10,
-        paddingVertical: 3,
-        borderRadius: 20,
-        alignSelf: 'flex-start',
-        marginBottom: 8,
-    },
-    dotOnline: {
-        width: 6,
-        height: 6,
-        borderRadius: 3,
-        backgroundColor: '#10B981',
-    },
-    badgeSuperAdminTxt: {
-        color: '#93C5FD',
-        fontSize: 10,
-        fontWeight: '800',
-        letterSpacing: 1.2,
-    },
-    headerTitulo: {
-        fontSize: 26,
-        fontWeight: '900',
-        color: '#FFFFFF',
-        letterSpacing: 0.3,
-    },
-    headerSub: {
-        fontSize: 13,
-        color: '#94A3B8',
-        fontWeight: '500',
-        marginTop: 2,
-    },
-    btnCerrar: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        paddingHorizontal: 12,
-        paddingVertical: 8,
-        borderRadius: 12,
-        backgroundColor: 'rgba(239, 68, 68, 0.15)',
-        borderWidth: 1,
-        borderColor: 'rgba(239, 68, 68, 0.35)',
-    },
-    btnCerrarTxt: {
-        color: '#FCA5A5',
-        fontSize: 13,
-        fontWeight: '700',
-    },
+    headerSub: { ...t.secundario, color: p.textoSecundario },
+    headerTitulo: { ...t.tituloGrande, color: p.texto },
+    btnCerrar: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: tactil.minimo, paddingHorizontal: espacio.s, borderRadius: radio, borderWidth: 2, borderColor: p.bordeControl },
+    btnCerrarTxt: { ...t.boton, color: p.acentoTexto },
 
-    // ── KPI Cards ──
-    kpiRow: {
-        flexDirection: 'row',
-        gap: 12,
-    },
-    kpiCard: {
-        flex: 1,
-        backgroundColor: 'rgba(255, 255, 255, 0.08)',
-        borderWidth: 1,
-        borderColor: 'rgba(255, 255, 255, 0.12)',
-        borderRadius: 18,
-        padding: 12,
-        alignItems: 'center',
-    },
-    kpiIconWrap: {
-        width: 32,
-        height: 32,
-        borderRadius: 16,
-        backgroundColor: 'rgba(255, 255, 255, 0.12)',
-        justifyContent: 'center',
-        alignItems: 'center',
-        marginBottom: 6,
-    },
-    kpiNumero: {
-        fontSize: 20,
-        fontWeight: '900',
-        color: '#FFFFFF',
-    },
-    kpiLabel: {
-        fontSize: 12,
-        fontWeight: '700',
-        color: '#E2E8F0',
-        marginTop: 1,
-    },
-    kpiSub: {
-        fontSize: 10,
-        fontWeight: '500',
-        color: '#94A3B8',
-        marginTop: 2,
-    },
-
-    // ── Segmented Control Tabs ──
-    tabsWrap: {
-        paddingHorizontal: 20,
-        marginTop: -14,
-        zIndex: 10,
-    },
+    // Pestañas con texto visible de 18 px
     tabs: {
-        flexDirection: 'row',
-        backgroundColor: '#FFFFFF',
-        borderRadius: 18,
-        padding: 4,
-        ...Platform.select({
-            web: { boxShadow: '0 4px 16px rgba(0, 0, 0, 0.08)' },
-            ios: { shadowColor: '#000', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.08, shadowRadius: 10 },
-            android: { elevation: 3 },
-        }),
+        flexDirection: 'row', width: '100%', maxWidth: ANCHO_MAXIMO_CONTENIDO, alignSelf: 'center',
+        gap: 4, paddingHorizontal: espacio.s, paddingVertical: espacio.xs,
     },
     tab: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        paddingVertical: 10,
-        borderRadius: 14,
+        flex: 1, minHeight: tactil.minimo + 12, borderRadius: radio,
+        alignItems: 'center', justifyContent: 'center', gap: 2, paddingHorizontal: 2,
     },
-    tabActivo: {
-        backgroundColor: '#2563EB',
-    },
-    tabTxt: {
-        fontSize: 13,
-        fontWeight: '600',
-        color: '#64748B',
-    },
-    tabTxtActivo: {
-        color: '#FFFFFF',
-        fontWeight: '800',
-    },
+    tabActivo: { backgroundColor: p.acentoSuave },
+    tabTxt: { ...t.etiqueta, color: p.textoSecundario, textAlign: 'center' },
+    tabTxtActivo: { color: p.textoSobreAcentoSuave, fontWeight: '800' },
 
-    // ── Acciones Barra ──
-    accionBarra: {
-        paddingHorizontal: 20,
-        marginTop: 14,
-    },
+    // Botón agregar (acción principal)
     btnAgregar: {
-        borderRadius: 16,
-        overflow: 'hidden',
-        ...Platform.select({
-            web: { boxShadow: '0 4px 14px rgba(37, 99, 235, 0.35)' },
-            ios: { shadowColor: '#2563EB', shadowOffset: { width: 0, height: 4 }, shadowOpacity: 0.35, shadowRadius: 8 },
-            android: { elevation: 4 },
-        }),
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 10,
+        backgroundColor: p.acento, marginTop: espacio.xs, marginBottom: tactil.separacion, borderRadius: radio,
+        minHeight: tactil.botonPrincipal, paddingHorizontal: espacio.m,
     },
-    btnAgregarGradiente: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 8,
-        paddingVertical: 13,
-    },
-    btnAgregarTxt: {
-        color: '#FFFFFF',
-        fontSize: 15,
-        fontWeight: '800',
-        letterSpacing: 0.3,
-    },
+    btnAgregarTxt: { ...t.boton, color: p.sobreAcento },
 
-    // ── Filtros Chips ──
-    filtros: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 8,
-        paddingHorizontal: 20,
-        marginTop: 12,
-    },
-    chipFiltro: {
-        paddingHorizontal: 12,
-        paddingVertical: 7,
-        borderRadius: 16,
-        backgroundColor: '#E2E8F0',
-    },
-    chipFiltroActivo: {
-        backgroundColor: '#DBEAFE',
-    },
-    chipFiltroTxt: {
-        fontSize: 12,
-        fontWeight: '600',
-        color: '#64748B',
-    },
-    chipFiltroTxtActivo: {
-        color: '#1D4ED8',
-        fontWeight: '800',
-    },
+    // Lista
+    // Lista en cuadrícula: 1 columna en teléfono y 2 en computadora (cada tarjeta mide al menos 560 px)
+    lista: { width: '100%', maxWidth: ANCHO_MAXIMO_CONTENIDO, alignSelf: 'center', paddingHorizontal: espacio.s, paddingBottom: espacio.xl, gap: espacio.m, flexDirection: 'row', flexWrap: 'wrap', alignItems: 'stretch' },
+    zonaSuperior: { width: '100%', maxWidth: ANCHO_MAXIMO_CONTENIDO, alignSelf: 'center', paddingHorizontal: espacio.s },
+    // Resumen: tres cifras lado a lado (se acomodan en varias filas si no caben)
+    resumen: { flexDirection: 'row', flexWrap: 'wrap', gap: tactil.separacion, marginBottom: espacio.s },
+    resumenTarjeta: { flexGrow: 1, flexBasis: 150, backgroundColor: p.fondoSecundario, borderRadius: radioTarjeta, padding: espacio.s, borderWidth: p.esOscuro ? 1 : 0, borderColor: p.borde, gap: 2, ...(sombra(p.esOscuro) as object) },
+    resumenCifra: { ...t.cifra, color: p.texto },
+    resumenTitulo: { ...t.cuerpoFuerte, color: p.texto },
+    cargandoZona: { alignItems: 'center', gap: espacio.s, marginTop: espacio.xl },
 
-    // ── Lista ──
-    lista: {
-        paddingHorizontal: 20,
-        paddingTop: 14,
-        paddingBottom: 40,
-        gap: 14,
-    },
+    // Tarjeta
+    tarjeta: { backgroundColor: p.fondoSecundario, borderRadius: radioTarjeta, padding: espacio.m, borderWidth: p.esOscuro ? 1 : 0, borderColor: p.borde, gap: espacio.xs, flexGrow: 1, flexShrink: 1, flexBasis: 560, minWidth: 0, ...(sombra(p.esOscuro) as object) },
+    tarjetaTop: { flexDirection: 'row', alignItems: 'flex-start', gap: espacio.xs, flexWrap: 'wrap' },
+    tarjetaTitulo: { ...t.titulo3, color: p.texto },
+    tarjetaSub: { ...t.secundario, color: p.textoSecundario },
 
-    // ── Tarjeta Premium ──
-    tarjeta: {
-        backgroundColor: '#FFFFFF',
-        borderRadius: 22,
-        padding: 18,
-        borderWidth: 1,
-        borderColor: '#F1F5F9',
-        ...Platform.select({
-            web: { boxShadow: '0 4px 20px rgba(15, 23, 42, 0.05)' },
-            ios: { shadowColor: '#0F172A', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.05, shadowRadius: 10 },
-            android: { elevation: 2 },
-        }),
-    },
-    tarjetaTop: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        marginBottom: 12,
-    },
-    tarjetaTitulo: {
-        fontSize: 16,
-        fontWeight: '800',
-        color: '#0F172A',
-        marginBottom: 2,
-    },
-    tarjetaSub: {
-        fontSize: 13,
-        color: '#64748B',
-        fontWeight: '500',
-    },
-    badgeDificultad: {
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 14,
-        marginLeft: 8,
-    },
-    badgeDificultadTxt: {
-        fontSize: 11,
-        fontWeight: '800',
-        letterSpacing: 0.4,
-    },
+    // Insignias (dificultad, estado, rol)
+    badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 8 },
+    badgeTxt: { ...t.etiqueta },
 
-    // Meta Pills
-    tarjetaMetaRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 8,
-        alignItems: 'center',
-        marginBottom: 12,
-    },
-    metaPill: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        backgroundColor: '#F1F5F9',
-        paddingHorizontal: 9,
-        paddingVertical: 4,
-        borderRadius: 10,
-    },
-    metaPillTxt: {
-        fontSize: 12,
-        color: '#475569',
-        fontWeight: '600',
-    },
-    metaPillEstado: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 5,
-        paddingHorizontal: 10,
-        paddingVertical: 4,
-        borderRadius: 10,
-        marginLeft: 'auto',
-    },
-    pillPublicado: {
-        backgroundColor: '#DCFCE7',
-    },
-    pillBorrador: {
-        backgroundColor: '#FEF3C7',
-    },
-    metaPillEstadoTxt: {
-        fontSize: 11,
-        fontWeight: '800',
-    },
+    // Datos
+    tarjetaMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+    metaItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+    metaTxt: { ...t.secundario, color: p.textoSecundario },
 
-    fuenteWrap: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        backgroundColor: '#EFF6FF',
-        paddingHorizontal: 10,
-        paddingVertical: 6,
-        borderRadius: 10,
-        marginBottom: 12,
-    },
-    fuenteTxt: {
-        fontSize: 12,
-        color: '#1D4ED8',
-        fontWeight: '600',
-        flex: 1,
-    },
+    // Condiciones
+    condicionTxt: { ...t.secundario, color: p.textoSecundario },
 
-    // Acciones Tarjeta
-    tarjetaAcciones: {
-        flexDirection: 'row',
-        gap: 10,
-        borderTopWidth: 1,
-        borderTopColor: '#F1F5F9',
-        paddingTop: 12,
-    },
-    btnAccionVideo: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        backgroundColor: '#FEF2F2',
-        borderRadius: 12,
-        paddingVertical: 9,
-    },
-    btnAccionVideoTxt: {
-        color: '#DC2626',
-        fontSize: 13,
-        fontWeight: '700',
-    },
-    btnAccionEditar: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        backgroundColor: '#EFF6FF',
-        borderRadius: 12,
-        paddingVertical: 9,
-    },
-    btnAccionEditarTxt: {
-        color: '#2563EB',
-        fontSize: 13,
-        fontWeight: '700',
-    },
-    btnAccionEliminar: {
-        flex: 1,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        gap: 6,
-        backgroundColor: '#FFF1F2',
-        borderRadius: 12,
-        paddingVertical: 9,
-    },
-    btnAccionEliminarTxt: {
-        color: '#E11D48',
-        fontSize: 13,
-        fontWeight: '700',
-    },
+    // Avatar de usuario
+    avatar: { width: 48, height: 48, borderRadius: 24, justifyContent: 'center', alignItems: 'center' },
+    avatarTxt: { ...t.cuerpoFuerte, color: p.acentoTexto },
 
-    // Rutina Específico
-    avisoInfoCard: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        gap: 10,
-        backgroundColor: '#EFF6FF',
-        padding: 14,
-        borderRadius: 16,
-        borderWidth: 1,
-        borderColor: '#DBEAFE',
-    },
-    avisoInfoTxt: {
-        flex: 1,
-        fontSize: 13,
-        color: '#1E40AF',
-        lineHeight: 19,
-        fontWeight: '500',
-    },
-    rutinaListaEjercicios: {
-        backgroundColor: '#F8FAFC',
-        padding: 10,
-        borderRadius: 14,
-        marginBottom: 10,
-        gap: 6,
-    },
-    filaEjercicio: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-    },
-    filaEjercicioTxt: {
-        fontSize: 13,
-        color: '#334155',
-        fontWeight: '500',
-        flex: 1,
-    },
-    avisoAlertaRutina: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 6,
-        backgroundColor: '#FFFBEB',
-        padding: 8,
-        borderRadius: 10,
-        marginBottom: 10,
-    },
-    avisoAlertaRutinaTxt: {
-        fontSize: 12,
-        color: '#B45309',
-        fontWeight: '600',
-        flex: 1,
-    },
+    // Acciones de la tarjeta: botones con texto de ≥ 60 px
+    tarjetaAcciones: { flexDirection: 'row', flexWrap: 'wrap', gap: tactil.separacion, marginTop: 8, borderTopWidth: 1, borderTopColor: p.borde, paddingTop: espacio.s },
+    btnEditar: { flexGrow: 1, flexBasis: 120, minHeight: tactil.minimo, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: radio, borderWidth: 2, borderColor: p.bordeControl, backgroundColor: p.fondoSecundario, paddingHorizontal: espacio.xs },
+    btnEditarTxt: { ...t.boton, color: p.acentoTexto },
+    btnEliminar: { flexGrow: 1, flexBasis: 120, minHeight: tactil.minimo, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, borderRadius: radio, borderWidth: 2, borderColor: p.bordeControl, backgroundColor: p.fondoSecundario, paddingHorizontal: espacio.xs },
+    btnEliminarTxt: { ...t.boton, color: p.acentoTexto },
 
-    // Usuario Específico
-    avatar: {
-        width: 44,
-        height: 44,
-        borderRadius: 22,
-        backgroundColor: '#DBEAFE',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    avatarTxt: {
-        fontSize: 18,
-        fontWeight: '800',
-        color: '#1D4ED8',
-    },
-    condicionTxt: {
-        fontSize: 12,
-        color: '#64748B',
-        marginBottom: 10,
-        fontWeight: '500',
-    },
+    // Vacío
+    emptyState: { width: '100%', alignItems: 'center', paddingTop: espacio.xl, gap: 12 },
+    emptyTxt: { ...t.cuerpoFuerte, color: p.textoSecundario, textAlign: 'center' },
 
-    // Loading & Empty
-    centerLoading: {
-        paddingTop: 80,
-        alignItems: 'center',
-        gap: 12,
-    },
-    loadingTxt: {
-        color: '#64748B',
-        fontSize: 14,
-        fontWeight: '600',
-    },
-    emptyState: {
-        alignItems: 'center',
-        paddingTop: 60,
-        gap: 12,
-    },
-    emptyTxt: {
-        color: '#64748B',
-        fontSize: 15,
-        fontWeight: '600',
-    },
-
-    // ── Modal Formulario ──
-    modalOverlay: {
-        flex: 1,
-        backgroundColor: 'rgba(15, 23, 42, 0.65)',
-        justifyContent: 'flex-end',
-        alignItems: 'center',
-        width: '100%',
-        height: '100%',
-    },
+    // Ventana de formulario
+    modalOverlay: { flex: 1, backgroundColor: p.velo, justifyContent: 'center', padding: espacio.s },
     modalCard: {
-        backgroundColor: '#FFFFFF',
-        borderTopLeftRadius: 32,
-        borderTopRightRadius: 32,
-        height: '90%',
-        maxHeight: '92%',
-        width: '100%',
-        maxWidth: 760,
-        alignSelf: 'center',
-        display: 'flex',
-        flexDirection: 'column',
-        overflow: 'hidden',
-        ...Platform.select({
-            web: { boxShadow: '0 -10px 40px rgba(0, 0, 0, 0.25)' },
-        }),
+        backgroundColor: p.fondoSecundario, borderRadius: radio, width: '100%', maxWidth: 640, alignSelf: 'center',
+        maxHeight: '92%', paddingBottom: espacio.s,
     },
-    modalDragPill: {
-        width: 40,
-        height: 5,
-        backgroundColor: '#CBD5E1',
-        borderRadius: 3,
-        alignSelf: 'center',
-        marginTop: 12,
-    },
-    modalHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        paddingHorizontal: 22,
-        paddingTop: 14,
-        paddingBottom: 16,
-        borderBottomWidth: 1,
-        borderBottomColor: '#F1F5F9',
-    },
-    modalHeaderIconBadge: {
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        backgroundColor: '#EFF6FF',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    modalTitulo: {
-        fontSize: 18,
-        fontWeight: '800',
-        color: '#0F172A',
-    },
-    modalBtnCerrar: {
-        width: 34,
-        height: 34,
-        borderRadius: 17,
-        backgroundColor: '#F1F5F9',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    modalScroll: {
-        flex: 1,
-        width: '100%',
-        ...Platform.select({
-            web: {
-                overflowY: 'auto' as any,
-                WebkitOverflowScrolling: 'touch',
-            },
-        }),
-    },
-    modalScrollContent: {
-        paddingHorizontal: 22,
-        paddingTop: 16,
-        paddingBottom: 24,
-    },
-    modalFooter: {
-        paddingHorizontal: 22,
-        paddingTop: 12,
-        paddingBottom: Platform.OS === 'ios' ? 34 : 20,
-        borderTopWidth: 1,
-        borderTopColor: '#F1F5F9',
-        backgroundColor: '#FFFFFF',
-    },
-    btnGuardar: {
-        borderRadius: 16,
-        overflow: 'hidden',
-    },
-    btnGuardarGradiente: {
-        paddingVertical: 15,
-        alignItems: 'center',
-        justifyContent: 'center',
-    },
-    btnDeshabilitado: {
-        opacity: 0.6,
-    },
-    btnGuardarTxt: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: '800',
-    },
+    modalHeader: { padding: espacio.m, borderBottomWidth: 1, borderBottomColor: p.borde },
+    modalTitulo: { ...t.titulo2, color: p.texto },
+    modalScroll: { paddingHorizontal: espacio.m, paddingTop: espacio.s },
+    modalAcciones: { paddingHorizontal: espacio.m, gap: tactil.separacion, marginTop: espacio.s },
 
-    // Campos
-    campoWrap: {
-        marginBottom: 16,
-    },
-    campoLabel: {
-        fontSize: 13,
-        fontWeight: '700',
-        color: '#334155',
-        marginBottom: 6,
-    },
+    // Guardar / Cancelar
+    btnGuardar: { backgroundColor: p.acento, borderRadius: radio, minHeight: tactil.botonPrincipal, alignItems: 'center', justifyContent: 'center' },
+    btnDeshabilitado: { backgroundColor: p.fondoTerciario, borderWidth: 2, borderStyle: 'dashed', borderColor: p.bordeControl },
+    btnGuardarTxt: { ...t.boton, color: p.sobreAcento },
+    btnSecundario: { flexDirection: 'row', gap: 8, borderRadius: radio, minHeight: tactil.minimo, alignItems: 'center', justifyContent: 'center', borderWidth: 2, borderColor: p.bordeControl },
+    btnSecundarioTxt: { ...t.boton, color: p.acentoTexto },
+
+    // Campos del formulario
+    campoWrap: { marginBottom: espacio.s, gap: 6 },
+    campoLabel: { ...t.etiqueta, color: p.texto },
     campoInput: {
-        borderWidth: 1.5,
-        borderColor: '#E2E8F0',
-        borderRadius: 14,
-        paddingHorizontal: 14,
-        paddingVertical: 11,
-        fontSize: 14,
-        color: '#0F172A',
-        backgroundColor: '#F8FAFC',
+        ...t.cuerpo,
+        borderWidth: 2, borderColor: p.bordeControl, borderRadius: radio,
+        paddingHorizontal: espacio.s, minHeight: tactil.minimo,
+        color: p.texto, backgroundColor: p.fondoSecundario,
     },
-    campoInputMulti: {
-        height: 84,
-        textAlignVertical: 'top',
-        paddingTop: 10,
-    },
-    btnVerVideo: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        backgroundColor: '#FEF2F2',
-        paddingHorizontal: 14,
-        paddingVertical: 10,
-        borderRadius: 12,
-        alignSelf: 'flex-start',
-        marginTop: 4,
-    },
-    btnVerVideoTxt: {
-        color: '#DC2626',
-        fontWeight: '700',
-        fontSize: 13,
-    },
+    campoInputMulti: { minHeight: 120, textAlignVertical: 'top', paddingTop: 12 },
 
-    // Chips
-    chipRow: {
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        gap: 8,
-    },
+    // Opciones (chips) de ≥ 60 px; la elegida lleva ✓
+    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: tactil.separacion },
     chip: {
-        paddingHorizontal: 13,
-        paddingVertical: 8,
-        borderRadius: 16,
-        borderWidth: 1.5,
-        borderColor: '#E2E8F0',
-        backgroundColor: '#F8FAFC',
+        flexDirection: 'row', alignItems: 'center', gap: 4,
+        minHeight: tactil.minimo, minWidth: tactil.minimo, justifyContent: 'center', paddingHorizontal: espacio.s, borderRadius: radio,
+        borderWidth: 2, borderColor: p.bordeControl, backgroundColor: p.fondoSecundario,
     },
-    chipActivo: {
-        borderColor: '#2563EB',
-        backgroundColor: '#EFF6FF',
-    },
-    chipTxt: {
-        fontSize: 12,
-        fontWeight: '600',
-        color: '#64748B',
-    },
-    chipTxtActivo: {
-        color: '#1D4ED8',
-        fontWeight: '800',
-    },
-
-    // Edición Rutinas en Modal
-    ayuda: {
-        fontSize: 12,
-        color: '#64748B',
-        marginBottom: 12,
-        lineHeight: 18,
-    },
-    filaEditable: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingVertical: 10,
-        paddingHorizontal: 12,
-        borderRadius: 12,
-        backgroundColor: '#F8FAFC',
-        marginBottom: 6,
-        borderWidth: 1,
-        borderColor: '#F1F5F9',
-    },
-    filaEditableTxt: {
-        flex: 1,
-        fontSize: 13,
-        fontWeight: '600',
-        color: '#1E293B',
-    },
-    btnIcono: {
-        width: 30,
-        height: 30,
-        borderRadius: 8,
-        backgroundColor: '#EFF6FF',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    btnIconoQuitar: {
-        width: 30,
-        height: 30,
-        borderRadius: 8,
-        backgroundColor: '#FEE2E2',
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    filaCandidato: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-        paddingVertical: 10,
-        paddingHorizontal: 12,
-        borderRadius: 12,
-        backgroundColor: '#F8FAFC',
-        marginBottom: 6,
-        borderWidth: 1,
-        borderColor: '#F1F5F9',
-    },
-    etiquetaBorrador: {
-        fontSize: 10,
-        color: '#B45309',
-        fontWeight: '800',
-        backgroundColor: '#FEF3C7',
-        paddingHorizontal: 7,
-        paddingVertical: 2,
-        borderRadius: 6,
-    },
+    chipActivo: { borderColor: p.acento, backgroundColor: p.acento, borderWidth: 3 },
+    chipTxt: { ...t.etiqueta, color: p.texto },
+    chipTxtActivo: { color: p.sobreAcento },
 });
+
+// Un juego de estilos por tema (claro/oscuro) y por tamaño (letra de 20 px o de 22 px en computadora)
+const ESTILOS = {
+    claro: crearEstilos(paletaClara, tipografia),
+    oscuro: crearEstilos(paletaOscura, tipografia),
+    claroEscritorio: crearEstilos(paletaClara, tipografiaEscritorio),
+    oscuroEscritorio: crearEstilos(paletaOscura, tipografiaEscritorio),
+};
+
+// Estilos y paleta del tema y tamaño de pantalla actuales
+function useEstilos() {
+    const { paleta } = useTheme();
+    const { esEscritorio } = useDisposicion();
+    const clave = `${paleta.esOscuro ? 'oscuro' : 'claro'}${esEscritorio ? 'Escritorio' : ''}` as keyof typeof ESTILOS;
+    return { s: ESTILOS[clave], p: paleta };
+}

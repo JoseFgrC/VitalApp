@@ -3,6 +3,7 @@ import * as Speech from 'expo-speech';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_URL } from '../constants/config';
 import { fetchSeguro } from './api';
+import { sesion } from './sesion';
 
 export interface RecordatorioItem {
     id: number;
@@ -158,7 +159,9 @@ export function formatearHora12(hora: string): { hora12: string; periodo: 'AM' |
 // ── Obtener lista actual de recordatorios (desde BD o AsyncStorage) ───────────
 export async function obtenerRecordatoriosLocales(): Promise<RecordatorioItem[]> {
     try {
-        const guardados = await AsyncStorage.getItem('recordatorios');
+        // Los recordatorios y el token son de la sesión (por pestaña en la web, utils/sesion.ts);
+        // el volumen es preferencia del dispositivo y se queda en AsyncStorage.
+        const guardados = await sesion.getItem('recordatorios');
         if (guardados) {
             const parseados = JSON.parse(guardados);
             if (Array.isArray(parseados) && parseados.length > 0) {
@@ -173,7 +176,7 @@ export async function obtenerRecordatoriosLocales(): Promise<RecordatorioItem[]>
     // Sin sesión activa no se consulta al servidor; evita que el 401 dispare
     // sesionTerminada() en bucle y reinicie la pantalla de login.
     try {
-        const token = await AsyncStorage.getItem('jwtToken');
+        const token = await sesion.getItem('jwtToken');
         if (!token) return [];
     } catch (e) { return []; }
 
@@ -185,7 +188,7 @@ export async function obtenerRecordatoriosLocales(): Promise<RecordatorioItem[]>
                 ...r,
                 hora: normalizarHora24(r.hora),
             }));
-            await AsyncStorage.setItem('recordatorios', JSON.stringify(limpios));
+            await sesion.setItem('recordatorios', JSON.stringify(limpios));
             return limpios;
         }
     } catch (e) {}

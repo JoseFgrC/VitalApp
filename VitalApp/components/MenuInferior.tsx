@@ -1,142 +1,105 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform, useWindowDimensions } from 'react-native';
+import React from 'react';
+import { View, Text, Pressable, StyleSheet, Platform } from 'react-native';
 import { useRouter, usePathname } from 'expo-router';
-import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { Ionicons } from '@expo/vector-icons';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTheme } from '../hooks/useTheme';
-import { factorTamanoLetra } from '../utils/tamanoLetra';
+import { useDisposicion } from '../hooks/useDisposicion';
+import { ALTO_BARRA_INFERIOR, tipografia, radio, icono, familia } from '../constants/theme';
+import { SECCIONES_NAVEGACION, DESENFOQUE_WEB } from './navegacion';
 
-// Barra inferior accesible (WCAG 2.2): etiquetas de 16 px, contraste ≥ 4.5:1,
-// pestaña activa marcada con fondo y negritas (no solo con color) y áreas táctiles ≥ 48×48.
-// Las rutas no cambian; solo los nombres visibles.
-const ITEMS = [
-  { nombre: 'Inicio', ruta: '/home', icono: (c: string, a: boolean) => <Ionicons name={a ? 'home' : 'home-outline'} size={26} color={c} /> },
-  { nombre: 'Ejercicios', ruta: '/ejercicios', icono: (c: string) => <MaterialCommunityIcons name="dumbbell" size={26} color={c} /> },
-  { nombre: 'Mi progreso', ruta: '/estadisticas', icono: (c: string, a: boolean) => <Ionicons name={a ? 'stats-chart' : 'stats-chart-outline'} size={26} color={c} /> },
-  { nombre: 'Mi salud', ruta: '/enfermedades', icono: (c: string, a: boolean) => <Ionicons name={a ? 'heart' : 'heart-outline'} size={26} color={c} /> },
-  { nombre: 'Perfil', ruta: '/perfil', icono: (c: string, a: boolean) => <Ionicons name={a ? 'person' : 'person-outline'} size={26} color={c} /> },
-];
-
+// Barra inferior (teléfono y tableta) de 5 pestañas, de lado a lado, con texto visible de 18 px.
+// Es translúcida con desenfoque en la web; donde no hay desenfoque el fondo es casi sólido (92 %).
+// La pestaña activa se marca con el fondo suave de su color, ícono relleno y negritas.
+//
+// En teléfono el ancho se reparte según la palabra más larga de cada pestaña («Ejercicios» ≈ 84 px
+// a 18 px), así ninguna palabra se corta en 360–390 px. Como en iOS, estas etiquetas no crecen
+// con el tamaño de letra del sistema (se quedan en 18 px) para que siempre quepan.
 export default function MenuInferior() {
   const router = useRouter();
   const pathname = usePathname();
-  const { width } = useWindowDimensions();
-  const { colors } = useTheme();
-  // Ampliación de «Tamaño de letra» (web). width es el ancho real de la pantalla, sin ampliar.
-  const [factor, setFactor] = useState(factorTamanoLetra());
-  useEffect(() => {
-    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
-    const alCambiar = () => setFactor(factorTamanoLetra());
-    window.addEventListener('tamanoLetra', alCambiar);
-    return () => window.removeEventListener('tamanoLetra', alCambiar);
-  }, []);
-  const isDesktop = width >= 768;
-  // Ancho real de cada botón; la etiqueta más larga de una palabra («Ejercicios») mide ~4.4 veces
-  // el tamaño de letra. La letra crece con la ampliación, pero nunca baja de 16 px reales ni
-  // excede lo que cabe sin partir la palabra.
-  const anchoBoton = (isDesktop ? 560 : width) / ITEMS.length;
-  const letraReal = Math.max(16, Math.min(16 * factor, (anchoBoton - 6) / 4.4));
-  const letraCss = letraReal / factor;
-  const angosto = letraReal * 4.6 > anchoBoton - 6;
-
-  // Colores con contraste ≥ 4.5:1 sobre su fondo (claro: #FFFFFF / #DBEAFE; oscuro: #1E293B / #1E3A8A)
-  const colorInactivo = colors.isDark ? '#CBD5E1' : '#475569';
-  const colorActivo = colors.isDark ? '#FFFFFF' : '#1E3A8A';
-  const fondoActivo = colors.isDark ? '#1E3A8A' : '#DBEAFE';
+  const insets = useSafeAreaInsets();
+  const { ancho, esTableta } = useDisposicion();
+  const { paleta: p } = useTheme();
+  // En pantallas de 320–340 px se junta un poco la letra para que «Ejercicios» quepa
+  const angosto = ancho < 345;
 
   return (
     <View
-      style={[styles.container, angosto && styles.containerAngosto, isDesktop && styles.desktopContainer, { backgroundColor: colors.card, borderTopColor: colors.cardBorder }]}
+      style={[
+        styles.barra,
+        { backgroundColor: p.barraTranslucida, borderTopColor: p.borde, paddingBottom: 4 + insets.bottom },
+        Platform.OS === 'web' && DESENFOQUE_WEB,
+      ]}
       accessibilityRole="tablist"
     >
-      {ITEMS.map((item) => {
-        const activo = pathname === item.ruta;
-        const color = activo ? colorActivo : colorInactivo;
-        return (
-          <TouchableOpacity
-            key={item.ruta}
-            style={[styles.menuItem, activo && { backgroundColor: fondoActivo }]}
-            accessibilityRole="tab"
-            accessibilityLabel={item.nombre}
-            accessibilityState={{ selected: activo }}
-            aria-selected={activo}
-            onPress={() => router.replace(item.ruta as any)}
-          >
-            {item.icono(color, activo)}
-            <Text style={[styles.menuText, angosto && styles.menuTextAngosto, { color, fontSize: letraCss, lineHeight: letraCss * 1.2 }, activo && styles.menuTextActivo]} numberOfLines={2}>
-              {item.nombre}
-            </Text>
-          </TouchableOpacity>
-        );
-      })}
+      <View style={[styles.fila, esTableta && styles.filaTableta]}>
+        {SECCIONES_NAVEGACION.map((item) => {
+          const activo = pathname === item.ruta;
+          const c = p.colores[item.color];
+          const color = activo ? c.texto : p.textoSecundario;
+          return (
+            <Pressable
+              key={item.ruta}
+              style={({ pressed }) => [
+                styles.item,
+                { flexGrow: esTableta ? 1 : item.palabra + 12 },
+                esTableta && styles.itemTableta,
+                activo && { backgroundColor: c.suave },
+                pressed && !activo && { backgroundColor: p.fondoTerciario },
+              ]}
+              accessibilityRole="tab"
+              accessibilityLabel={item.nombre}
+              accessibilityHint={activo ? 'Estás en esta pantalla' : `Abre ${item.nombre}`}
+              accessibilityState={{ selected: activo }}
+              aria-selected={activo}
+              onPress={() => { if (!activo) router.replace(item.ruta as any); }}
+            >
+              <Ionicons name={(activo ? item.icono : `${item.icono}-outline`) as any} size={icono.normal} color={color} />
+              <Text
+                maxFontSizeMultiplier={1}
+                style={[styles.texto, { color }, angosto && { letterSpacing: -0.6 }, activo && styles.textoActivo]}
+              >
+                {item.nombre}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'stretch',
-    backgroundColor: '#FFFFFF',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-    paddingBottom: Platform.OS === 'ios' ? 22 : 6,
-    paddingTop: 6,
-    paddingHorizontal: 4,
-    gap: 2,
+  barra: {
     position: 'absolute',
-    bottom: 0,
     left: 0,
     right: 0,
-    ...Platform.select({
-      ios: { shadowColor: '#000', shadowOffset: { width: 0, height: -4 }, shadowOpacity: 0.08, shadowRadius: 12 },
-      android: { elevation: 8 },
-      web: { boxShadow: '0 -4px 12px rgba(0, 0, 0, 0.08)' },
-    }),
+    bottom: 0,
+    borderTopWidth: 1,
+    paddingTop: 4,
+    paddingHorizontal: 2,
   },
-  containerAngosto: {
-    paddingHorizontal: 0,
-    gap: 0,
-  },
-  desktopContainer: {
-    alignSelf: 'center',
-    borderRadius: 30,
-    marginBottom: 24,
-    width: 560,
-    left: '50%',
-    right: 'auto',
-    transform: [{ translateX: -280 }],
-    paddingHorizontal: 8,
-    paddingVertical: 8,
-    ...Platform.select({
-      ios: { shadowOpacity: 0.15, shadowRadius: 16 },
-      android: { elevation: 12 },
-      web: { boxShadow: '0 4px 16px rgba(0, 0, 0, 0.15)' },
-    }),
-  },
-  // flex: 1 reparte el ancho en partes iguales; minHeight/minWidth garantizan ≥ 48×48
-  menuItem: {
-    flex: 1,
+  fila: { flexDirection: 'row', width: '100%', minHeight: ALTO_BARRA_INFERIOR - 8 },
+  filaTableta: { gap: 8, paddingHorizontal: 8 },
+  item: {
+    flexBasis: 0,
     minWidth: 48,
-    minHeight: 64,
+    minHeight: ALTO_BARRA_INFERIOR - 8,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 0,
-    borderRadius: 16,
+    gap: 2,
+    paddingHorizontal: 1,
+    borderRadius: radio,
   },
-  menuText: {
-    fontSize: 16,
-    lineHeight: 19,
+  // En tableta hay espacio: ícono y texto lado a lado
+  itemTableta: { flexDirection: 'row', gap: 8 },
+  texto: {
+    fontSize: tipografia.etiqueta.fontSize,
+    lineHeight: 22,
     fontWeight: '600',
-    marginTop: 2,
     textAlign: 'center',
-    letterSpacing: -0.2,
+    ...(familia ? { fontFamily: familia } : null),
   },
-  menuTextAngosto: {
-    letterSpacing: -0.6,
-  },
-  menuTextActivo: {
-    fontWeight: '800',
-  },
+  textoActivo: { fontWeight: '800' },
 });
