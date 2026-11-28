@@ -1,7 +1,10 @@
 import { useState, useCallback } from 'react';
 import { useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { paletaDe, type Paleta } from '../constants/theme';
 
+// Nombres de color que usaban las pantallas antes del sistema de diseño. Ahora todos
+// salen de constants/theme.ts (única fuente); las pantallas rediseñadas usan `paleta`.
 export interface ThemeColors {
     bg: string;
     card: string;
@@ -19,61 +22,55 @@ export interface ThemeColors {
     isDark: boolean;
 }
 
-const lightColors: ThemeColors = {
-    bg: '#F8FAFC',
-    card: '#FFFFFF',
-    cardBorder: '#E2E8F0',
-    text: '#1E293B',
-    textSecondary: '#64748B',
-    inputBg: '#FFFFFF',
-    inputBorder: '#CBD5E1',
-    inputText: '#1E293B',
-    inputDisabledBg: '#F8FAFC',
-    statusBarStyle: 'light-content',
-    gradientStart: '#1E3A8A',
-    gradientEnd: '#2563EB',
-    settingIconBg: '#EFF6FF',
-    isDark: false,
-};
+const coloresDe = (p: Paleta): ThemeColors => ({
+    bg: p.fondo,
+    card: p.fondoSecundario,
+    cardBorder: p.borde,
+    text: p.texto,
+    textSecondary: p.textoSecundario,
+    inputBg: p.fondoSecundario,
+    inputBorder: p.bordeControl,
+    inputText: p.texto,
+    inputDisabledBg: p.fondoTerciario,
+    statusBarStyle: p.esOscuro ? 'light-content' : 'dark-content',
+    // Sin degradados: un solo color de acento
+    gradientStart: p.acento,
+    gradientEnd: p.acento,
+    settingIconBg: p.acentoSuave,
+    isDark: p.esOscuro,
+});
 
-const darkColors: ThemeColors = {
-    bg: '#0F172A',
-    card: '#1E293B',
-    cardBorder: '#334155',
-    text: '#F1F5F9',
-    textSecondary: '#94A3B8',
-    inputBg: '#334155',
-    inputBorder: '#475569',
-    inputText: '#F1F5F9',
-    inputDisabledBg: '#1E293B',
-    statusBarStyle: 'light-content',
-    gradientStart: '#0F172A',
-    gradientEnd: '#1E3A8A',
-    settingIconBg: '#1E3A8A',
-    isDark: true,
-};
+const COLORES_CLARO = coloresDe(paletaDe(false));
+const COLORES_OSCURO = coloresDe(paletaDe(true));
+
+// Último tema leído: los componentes que se montan después lo usan de inmediato
+// (sin parpadeo de claro a oscuro mientras se lee el almacenamiento).
+let ultimoOscuro = false;
 
 export function useTheme() {
-    const [temaOscuro, setTemaOscuro] = useState(false);
+    const [temaOscuro, setTemaOscuro] = useState(ultimoOscuro);
 
     useFocusEffect(
         useCallback(() => {
             const loadTheme = async () => {
                 const saved = await AsyncStorage.getItem('darkMode');
                 if (saved !== null) {
-                    setTemaOscuro(saved === 'true');
+                    ultimoOscuro = saved === 'true';
+                    setTemaOscuro(ultimoOscuro);
                 }
             };
             loadTheme();
         }, [])
     );
 
-    const colors: ThemeColors = temaOscuro ? darkColors : lightColors;
+    const colors: ThemeColors = temaOscuro ? COLORES_OSCURO : COLORES_CLARO;
+    const paleta: Paleta = paletaDe(temaOscuro);
 
     const toggleTheme = async (value: boolean) => {
+        ultimoOscuro = value;
         setTemaOscuro(value);
         await AsyncStorage.setItem('darkMode', value.toString());
     };
 
-    return { temaOscuro, colors, toggleTheme };
+    return { temaOscuro, colors, paleta, toggleTheme };
 }
